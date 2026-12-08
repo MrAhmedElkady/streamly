@@ -15,6 +15,7 @@ import (
 // Spec describes one process to start.
 type Spec struct {
 	RunID string
+	Node  string // owner node id (STREAMLY_NODE)
 	Path  string
 	Args  []string
 	Env   []string // full environment; RunEnvKey is appended automatically
@@ -59,6 +60,9 @@ func Start(spec Spec, cb Callbacks) (*Handle, error) {
 	}
 	cmd := exec.Command(spec.Path, spec.Args...)
 	cmd.Env = append(append([]string{}, spec.Env...), RunEnvKey+"="+spec.RunID)
+	if spec.Node != "" {
+		cmd.Env = append(cmd.Env, NodeEnvKey+"="+spec.Node)
+	}
 	cmd.Dir = spec.Dir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: 0}
 	cmd.Stdout = spec.Stdout
@@ -85,6 +89,7 @@ func Start(spec Spec, cb Callbacks) (*Handle, error) {
 	if err != nil {
 		id = Identity{PID: cmd.Process.Pid, RunID: spec.RunID, BootID: BootID()}
 	}
+	id.Node = spec.Node
 	h := &Handle{Identity: id, cmd: cmd, done: make(chan struct{})}
 
 	var readers sync.WaitGroup

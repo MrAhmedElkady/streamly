@@ -126,6 +126,7 @@ export interface BroadcastPayload {
   destination_profiles: Record<string, string>
   output_strategy: 'auto' | 'tee' | 'fanout'
   overlay_template_id: string | null
+  server_id: string | null
   recovery_policy: RecoveryPolicy
 }
 

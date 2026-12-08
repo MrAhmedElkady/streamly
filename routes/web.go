@@ -13,6 +13,7 @@ import (
 
 func Web() {
 	Api()
+	Agents()
 	Realtime()
 	Spa()
 }
@@ -31,6 +32,7 @@ func Api() {
 	ops := v1.NewOperationsController()
 	analytics := v1.NewAnalyticsController()
 	settings := v1.NewSettingsController()
+	agents := v1.NewAgentController()
 
 	router := routeFacade()
 	router.Get("/api/health", system.Health)
@@ -101,6 +103,8 @@ func Api() {
 
 				r.Middleware(can("servers.view")).Get("servers", ops.Servers)
 				r.Middleware(can("servers.view")).Get("servers/{id}/metrics", ops.ServerMetrics)
+				r.Middleware(can("servers.manage")).Post("servers/enrollment-tokens", agents.CreateToken)
+				r.Middleware(can("servers.manage")).Delete("servers/{id}", agents.RemoveServer)
 				r.Middleware(can("broadcasts.view")).Get("events/recent", ops.RecentEvents)
 				r.Middleware(can("broadcasts.view")).Get("schedules", ops.Schedules)
 				r.Middleware(can("broadcasts.view")).Get("schedules/calendar", ops.Calendar)
@@ -140,6 +144,16 @@ func Api() {
 				r.Middleware(can("broadcasts.control")).Put("broadcasts/{id}/overlay-text", broadcasts.SetLiveText)
 			})
 		})
+}
+
+// Agents is the remote-node API: no sessions or CSRF; each route has its own
+// authentication. Enrollment is rate limited.
+func Agents() {
+	agents := v1.NewAgentController()
+	r := routeFacade()
+	r.Middleware(middleware.RequestID(), frameworkmiddleware.Throttle("login")).Post("/agent/v1/enroll", agents.Enroll)
+	r.Middleware(middleware.RequestID()).Get("/agent/v1/connect", agents.Connect)
+	r.Middleware(middleware.RequestID(), frameworkmiddleware.Throttle("api")).Get("/agent/v1/files", agents.File)
 }
 
 // Realtime is the WebSocket endpoint: session-authenticated, no deadline.

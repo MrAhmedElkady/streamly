@@ -328,8 +328,16 @@ detection checks for it.
   running**; the node keeps its local state and resynchronizes on reconnect.
 - **Assets** are fetched by the node through short-lived signed URLs and cached
   by content hash.
-- Placement: explicit node per broadcast, or "auto" (least loaded node that
-  has the required encoder capabilities).
+- Placement: explicit node per broadcast (this server or a chosen remote server).
+
+Implemented (Phase 6): `streamly agent enroll --server URL --token T` creates an Ed25519
+key and registers it; `streamly agent run` dials `/agent/v1/connect`, answers the
+challenge, and sends `hello` with the runs it is still running so the control plane can
+re-attach them. `run.start` carries the run spec plus a file manifest: generated overlay
+files inline, fonts and media as HMAC-signed, expiring links the agent downloads into a
+content-keyed cache; the agent rewrites paths (inputs, extra inputs, filter graph, concat
+lists) to its local copies. Engine events from the agent (`run.live`, `run.progress`,
+`run.logs`, `run.output`, `run.exited`) call the same hooks as the local engine.
 
 ---
 

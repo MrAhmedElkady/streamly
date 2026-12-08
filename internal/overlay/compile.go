@@ -42,6 +42,9 @@ type Compiled struct {
 	// LiveText maps "elementID" or "elementID:title|subtitle" to the text
 	// file FFmpeg re-reads every frame, for live edits while on air.
 	LiveText map[string]string
+	// Files lists every local file the graph references (generated files,
+	// fonts, images), for copying to remote nodes.
+	Files []string
 }
 
 // Compile turns a validated scene into a filter graph.
@@ -69,7 +72,17 @@ func (c *compiler) label() string {
 	return "l" + strconv.Itoa(c.n)
 }
 
+func (c *compiler) addFile(p string) {
+	for _, f := range c.out.Files {
+		if f == p {
+			return
+		}
+	}
+	c.out.Files = append(c.out.Files, p)
+}
+
 func (c *compiler) input(path string, framerate int, loop bool) string {
+	c.addFile(path)
 	c.out.Inputs = append(c.out.Inputs, ffmpeg.ExtraInput{Path: path, Loop: loop, Framerate: framerate})
 	return ffmpeg.InputPlaceholder(len(c.out.Inputs)-1) + ":v"
 }
@@ -79,6 +92,7 @@ func (c *compiler) writeFile(name, content string) (string, error) {
 	if err := os.WriteFile(p, []byte(content), 0o640); err != nil {
 		return "", err
 	}
+	c.addFile(p)
 	return p, nil
 }
 
@@ -359,6 +373,7 @@ func (c *compiler) styleOpts(st *TextStyle) ([]string, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: font %s is no longer available", ErrInvalidScene, st.FontID)
 	}
+	c.addFile(font)
 	o := []string{
 		"fontfile=" + ffmpeg.FilterValue(font),
 		"fontsize=" + strconv.Itoa(st.FontSize),

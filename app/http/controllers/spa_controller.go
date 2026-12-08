@@ -29,7 +29,7 @@ func (c *SpaController) Serve(ctx http.Context) http.Response {
 	req := ctx.Request().Origin()
 	p := req.URL.Path
 
-	if strings.HasPrefix(p, "/api/") || p == "/api" || strings.HasPrefix(p, "/ws") {
+	if strings.HasPrefix(p, "/api/") || p == "/api" || strings.HasPrefix(p, "/ws") || strings.HasPrefix(p, "/agent/") {
 		return api.Fail(ctx, http.StatusNotFound, api.CodeNotFound, "No API route matches this path.")
 	}
 	if req.Method != nethttp.MethodGet && req.Method != nethttp.MethodHead {

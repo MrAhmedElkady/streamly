@@ -166,7 +166,30 @@ Exit: design an overlay in the Studio, attach it, go live; output matches previe
 
 ---
 
-## Phase 6 — Operations
+## Phase 6 — Operations ✅ (2026-12-08)
+
+Done, each part verified end to end:
+- Monitoring: host metrics every 5 s, Servers page with history; the disk-usage alert fired
+  for real on the dev machine (91% full).
+- Scheduling: a one-time schedule started the broadcast on time (trigger "schedule") and
+  stopped it after its duration (end reason schedule_end); DST handling covered by a test.
+- Notifications: signed webhook deliveries received by a local endpoint; in-app inbox and toasts.
+- Analytics and CSV export over real run history; export/import round-trip by name.
+- Remote nodes: an agent enrolled with a single-use token, connected out with Ed25519
+  challenge-response, ran a broadcast with an overlay (fonts and images fetched through
+  signed links), and kept streaming while the control plane restarted; the run was
+  re-attached afterwards without a restart, and live text edits reached the agent.
+Decisions:
+- The agent is `streamly agent enroll|run` from the same binary, but it starts before
+  Goravel boots and uses only `internal/` packages: a node needs FFmpeg, not Postgres/Redis.
+- Every FFmpeg process carries `STREAMLY_NODE`; orphan cleanup only touches its own node's
+  processes (a control plane and an agent can share a machine).
+- Agents receive only portable environment (TZ); each builds its own egress proxy from the
+  allow-list the control plane sends.
+- Runs on a server silent for more than 2 minutes are closed as node_lost.
+- Placement is explicit (a broadcast runs on this server or a chosen remote server);
+  automatic placement across servers is not implemented.
+
 
 1. Overview dashboard (all metrics live).
 2. Nodes: enrollment, `streamly:agent` command, agent protocol, heartbeats,

@@ -142,6 +142,7 @@ export interface Broadcast {
   encoding_profile?: { id: string; name: string }
   output_strategy: 'auto' | 'tee' | 'fanout'
   overlay_template_id: string | null
+  server_id: string | null
   recovery_policy: RecoveryPolicy
   current_run: CurrentRun | null
   sources: { role: 'primary' | 'fallback' | 'slate'; priority: number; source_id: string; source: Partial<Source> & { id: string; name: string; type: SourceType } }[]

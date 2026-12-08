@@ -18,6 +18,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { platformLabel, useDestinations, useEncodingProfiles } from '@/features/destinations/api'
 import { useSources } from '@/features/sources/api'
 import { useTemplates } from '@/features/studio/api'
+import { useServers } from '@/features/servers/api'
 import { ApiError } from '@/lib/api'
 import type { Broadcast } from '@/types/api'
 import { useSaveBroadcast } from './api'
@@ -32,6 +33,7 @@ const schema = z.object({
   destination_profiles: z.record(z.string(), z.string()),
   output_strategy: z.enum(['auto', 'tee', 'fanout']),
   overlay_template_id: z.string(),
+  server_id: z.string(),
   recovery_enabled: z.boolean(),
   max_attempts: z.coerce.number<number>().int().min(0).max(1000),
   use_fallback_source: z.boolean(),
@@ -43,6 +45,8 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
   const destinations = useDestinations()
   const profiles = useEncodingProfiles()
   const templates = useTemplates()
+  const servers = useServers()
+  const remotes = (servers.data ?? []).filter((x) => x.kind === 'remote')
   const save = useSaveBroadcast(broadcast?.id)
   const navigate = useNavigate()
   const form = useForm<Values>({ resolver: zodResolver(schema) })
@@ -62,6 +66,7 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
       destination_profiles: Object.fromEntries((broadcast?.destinations ?? []).filter((d) => d.encoding_profile_id).map((d) => [d.destination_id, d.encoding_profile_id as string])),
       output_strategy: broadcast?.output_strategy ?? 'auto',
       overlay_template_id: broadcast?.overlay_template_id ?? '',
+      server_id: broadcast?.server_id ?? '',
       recovery_enabled: broadcast?.recovery_policy.enabled ?? true,
       max_attempts: broadcast?.recovery_policy.max_attempts ?? 10,
       use_fallback_source: broadcast?.recovery_policy.use_fallback_source ?? true,
@@ -78,6 +83,7 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
         destination_profiles: Object.fromEntries(Object.entries(v.destination_profiles).filter(([id, p]) => p && v.destination_ids.includes(id))),
         output_strategy: v.output_strategy,
         overlay_template_id: v.overlay_template_id || null,
+        server_id: v.server_id || null,
         recovery_policy: {
           initial_backoff_secs: base.initial_backoff_secs, max_backoff_secs: base.max_backoff_secs, reset_after_secs: base.reset_after_secs,
           enabled: v.recovery_enabled, max_attempts: v.max_attempts, use_fallback_source: v.use_fallback_source,
@@ -232,6 +238,22 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
               </p>
             </div>
           </fieldset>
+
+          {remotes.length > 0 && (
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Runs on</legend>
+              <Controller control={form.control} name="server_id" render={({ field }) => (
+                <Select value={field.value || 'local'} onValueChange={(v) => field.onChange(v === 'local' ? '' : v)}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="local">This server</SelectItem>
+                    {remotes.map((r) => <SelectItem key={r.id} value={r.id}>{r.name}{r.status !== 'online' ? ` (${r.status})` : ''}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              )} />
+              <p className="text-xs text-muted-foreground">Media, fonts and overlay files are sent to that server automatically when the broadcast starts.</p>
+            </fieldset>
+          )}
 
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Overlay</legend>

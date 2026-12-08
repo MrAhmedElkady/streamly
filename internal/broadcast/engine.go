@@ -27,6 +27,9 @@ type RunSpec struct {
 	Groups      []GroupSpec
 	Env         []string // base environment (egress proxy already applied)
 	Secrets     []string // redacted from every log line
+	// Files are extra local files the pipelines reference (fonts, overlay
+	// text and SVG files); remote nodes need copies.
+	Files []string `json:"files,omitempty"`
 }
 
 type GroupSpec struct {
@@ -100,6 +103,7 @@ type Snapshot struct {
 }
 
 type Config struct {
+	NodeID              string // tags processes (STREAMLY_NODE)
 	FFmpegPath          string
 	LogDir              string
 	StopGrace           time.Duration
@@ -271,7 +275,7 @@ func (r *run) startEncoder(g GroupSpec, args []string, index int) (*encoder, err
 		tag = "[" + g.Key + "] "
 	}
 	var progressLines []string
-	spec := process.Spec{RunID: r.spec.RunID, Path: r.e.cfg.FFmpegPath, Args: args, Env: r.spec.Env}
+	spec := process.Spec{RunID: r.spec.RunID, Node: r.e.cfg.NodeID, Path: r.e.cfg.FFmpegPath, Args: args, Env: r.spec.Env}
 
 	var stdoutR, stdoutW *os.File
 	if len(g.Pushers) > 0 {

@@ -119,7 +119,7 @@ func (p *pusher) runOnce(tag string) (bool, error) {
 	var progressLines []string
 	wentLive := false
 	lastStats := time.Time{}
-	h, err := process.Start(process.Spec{RunID: p.r.spec.RunID, Path: p.r.e.cfg.FFmpegPath, Args: args, Env: p.r.spec.Env, Stdin: stdinR},
+	h, err := process.Start(process.Spec{RunID: p.r.spec.RunID, Node: p.r.e.cfg.NodeID, Path: p.r.e.cfg.FFmpegPath, Args: args, Env: p.r.spec.Env, Stdin: stdinR},
 		process.Callbacks{
 			OnStderrLine: func(line string) {
 				l := p.r.classifier.Classify(line)

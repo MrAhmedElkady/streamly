@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -37,6 +38,7 @@ type BroadcastInput struct {
 	OutputStrategy      string                 `json:"output_strategy"`
 	RecoveryPolicy      *models.RecoveryPolicy `json:"recovery_policy"`
 	OverlayTemplateID   *string                `json:"overlay_template_id"`
+	ServerID            *string                `json:"server_id"` // nil = this server
 }
 
 // BroadcastService owns the broadcast lifecycle on this node. It is also the
@@ -67,6 +69,8 @@ func (s *BroadcastService) SetStopReason(broadcastID, reason string) {
 
 // runOverlay is the compiled overlay of a running broadcast.
 type runOverlay struct {
+	runID       string
+	serverID    string
 	broadcastID string
 	dir         string
 	live        map[string]string // key → text file
@@ -99,7 +103,7 @@ func Broadcasts() *BroadcastService {
 			stopReasons: map[string]string{},
 		}
 		engine, err := broadcast.NewEngine(broadcast.Config{
-			FFmpegPath: p.FFmpegPath, LogDir: p.RunLogDir, StopGrace: p.StopGrace,
+			NodeID: LocalNodeID, FFmpegPath: p.FFmpegPath, LogDir: p.RunLogDir, StopGrace: p.StopGrace,
 		}, s)
 		if err != nil {
 			panic(fmt.Errorf("create engine: %w", err))
@@ -187,6 +191,13 @@ func (s *BroadcastService) validate(in *BroadcastInput) error {
 			return fieldError("destination_profiles", "Use at most 3 different output profiles per broadcast; each one is a separate encoder.")
 		}
 	}
+	if in.ServerID != nil && *in.ServerID != "" && *in.ServerID != s.p.LocalServerID() {
+		if ok, _ := facades.Orm().Query().Model(&models.StreamingServer{}).Where("id", *in.ServerID).Where("kind", "remote").Exists(); !ok {
+			return fieldError("server_id", "That server doesn't exist.")
+		}
+	} else {
+		in.ServerID = nil
+	}
 	if in.OverlayTemplateID != nil && *in.OverlayTemplateID != "" {
 		if ok, _ := facades.Orm().Query().Model(&models.OverlayTemplate{}).Where("id", *in.OverlayTemplateID).Exists(); !ok {
 			return fieldError("overlay_template_id", "That overlay doesn't exist.")
@@ -228,7 +239,7 @@ func (s *BroadcastService) Create(in BroadcastInput, userID string) (*models.Bro
 	b := &models.Broadcast{
 		Model: models.Model{ID: models.NewID()}, Name: in.Name, Description: in.Description, Status: string(broadcast.Draft),
 		EncodingProfileID: in.EncodingProfileID, OutputStrategy: in.OutputStrategy, RecoveryPolicy: policy, CreatedBy: &userID,
-		OverlayTemplateID: in.OverlayTemplateID,
+		OverlayTemplateID: in.OverlayTemplateID, ServerID: in.ServerID,
 	}
 	err := facades.Orm().Transaction(func(tx orm.Query) error {
 		if err := tx.Create(b); err != nil {
@@ -257,7 +268,7 @@ func (s *BroadcastService) Update(id string, in BroadcastInput) (*models.Broadca
 		}
 		update := map[string]any{
 			"name": in.Name, "description": in.Description, "encoding_profile_id": in.EncodingProfileID,
-			"output_strategy": in.OutputStrategy, "overlay_template_id": in.OverlayTemplateID,
+			"output_strategy": in.OutputStrategy, "overlay_template_id": in.OverlayTemplateID, "server_id": in.ServerID,
 		}
 		if in.RecoveryPolicy != nil {
 			b.RecoveryPolicy = *in.RecoveryPolicy
@@ -338,7 +349,7 @@ func (s *BroadcastService) Duplicate(id, userID string) (*models.Broadcast, erro
 	}
 	in := BroadcastInput{
 		Name: truncate(b.Name+" (copy)", 120), Description: b.Description, EncodingProfileID: b.EncodingProfileID,
-		OutputStrategy: b.OutputStrategy, RecoveryPolicy: &b.RecoveryPolicy, OverlayTemplateID: b.OverlayTemplateID,
+		OutputStrategy: b.OutputStrategy, RecoveryPolicy: &b.RecoveryPolicy, OverlayTemplateID: b.OverlayTemplateID, ServerID: b.ServerID,
 	}
 	for _, bs := range b.Sources {
 		if bs.Role == "primary" {
@@ -368,8 +379,18 @@ func (s *BroadcastService) start(id, trigger, userID string, attempt int) (*mode
 	if trigger != "recovery" {
 		s.cancelRecovery(id)
 	}
-	if len(s.engine().Active()) >= s.p.MaxRuns {
-		return nil, &ConflictError{Message: fmt.Sprintf("This server is already running its limit of %d broadcasts.", s.p.MaxRuns)}
+	var target string
+	_ = facades.Orm().Query().Raw(`SELECT COALESCE(server_id::text, '') FROM broadcasts WHERE id = ?`, id).Scan(&target)
+	runner, rerr := RunnerFor(target)
+	if rerr != nil {
+		return nil, &ConflictError{Message: "The server assigned to this broadcast isn't connected. Start its agent or pick another server."}
+	}
+	limit := s.p.MaxRuns
+	if target != "" && target != s.p.LocalServerID() {
+		_ = facades.Orm().Query().Raw(`SELECT max_concurrent_runs FROM streaming_servers WHERE id = ?`, target).Scan(&limit)
+	}
+	if runner.ActiveCount() >= limit {
+		return nil, &ConflictError{Message: fmt.Sprintf("That server is already running its limit of %d broadcasts.", limit)}
 	}
 
 	var (
@@ -408,6 +429,9 @@ func (s *BroadcastService) start(id, trigger, userID string, attempt int) (*mode
 
 		now := carbon.NewDateTime(carbon.Now())
 		serverID := s.p.LocalServerID()
+		if target != "" {
+			serverID = target
+		}
 		run = &models.BroadcastRun{
 			Model: models.Model{ID: models.NewID()}, BroadcastID: id, Status: string(broadcast.Starting), Trigger: trigger,
 			TriggeredBy: optional(userID), Attempt: attempt, StartedAt: now, ConfigSnapshot: s.snapshot(b, src),
@@ -444,7 +468,7 @@ func (s *BroadcastService) start(id, trigger, userID string, attempt int) (*mode
 	spec, err := s.buildSpec(b, src, run.ID)
 	if err == nil {
 		var identity process.Identity
-		identity, err = s.engine().Start(spec)
+		identity, err = runner.Start(spec)
 		if err == nil {
 			_, _ = facades.Orm().Query().Exec(`UPDATE broadcast_runs SET process_identity = ?::jsonb, updated_at = now() WHERE id = ?`,
 				fmt.Sprintf(`{"pid":%d,"start_ticks":%d,"boot_id":%q,"run_id":%q}`, identity.PID, identity.StartTicks, identity.BootID, identity.RunID), run.ID)
@@ -571,7 +595,11 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 		if compiled, err = Overlays().Compile(*b.OverlayTemplateID, dir, fps); err != nil {
 			return broadcast.RunSpec{}, err
 		}
-		s.rememberOverlay(runID, b.ID, dir, *b.OverlayTemplateID, compiled)
+		srv := ""
+		if b.ServerID != nil {
+			srv = *b.ServerID
+		}
+		s.rememberOverlay(runID, b.ID, srv, dir, *b.OverlayTemplateID, compiled)
 	}
 	for _, pid := range order {
 		prof, ok := byID[pid]
@@ -607,14 +635,17 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 	if err != nil {
 		return broadcast.RunSpec{}, err
 	}
-	if compiled != nil && compiled.TZ != "" {
-		env = withEnv(env, "TZ", compiled.TZ)
+	if compiled != nil {
+		if compiled.TZ != "" {
+			env = withEnv(env, "TZ", compiled.TZ)
+		}
+		spec.Files = compiled.Files
 	}
 	spec.Env = env
 	return spec, nil
 }
 
-func (s *BroadcastService) rememberOverlay(runID, broadcastID, dir, templateID string, c *overlay.Compiled) {
+func (s *BroadcastService) rememberOverlay(runID, broadcastID, serverID, dir, templateID string, c *overlay.Compiled) {
 	labels := map[string]string{}
 	if t, err := Overlays().Find(templateID); err == nil {
 		names := map[string]string{}
@@ -632,9 +663,41 @@ func (s *BroadcastService) rememberOverlay(runID, broadcastID, dir, templateID s
 			}
 		}
 	}
+	o := &runOverlay{runID: runID, broadcastID: broadcastID, serverID: serverID, dir: dir, live: c.LiveText, labels: labels}
+	// Persist the editable texts so a run that survives a control-plane
+	// restart on an agent keeps its live text controls.
+	if b, err := json.Marshal(map[string]any{"run_id": runID, "broadcast_id": broadcastID, "server_id": serverID, "live": c.LiveText, "labels": labels}); err == nil {
+		_ = os.WriteFile(filepath.Join(dir, "live.json"), b, 0o640)
+	}
 	s.mu.Lock()
-	s.overlays[runID] = &runOverlay{broadcastID: broadcastID, dir: dir, live: c.LiveText, labels: labels}
+	s.overlays[runID] = o
 	s.mu.Unlock()
+}
+
+// restoreOverlay reloads the live-text manifest of an active run.
+func (s *BroadcastService) restoreOverlay(broadcastID string) *runOverlay {
+	var run models.BroadcastRun
+	if err := facades.Orm().Query().Where("broadcast_id", broadcastID).Where("status IN ?", []string{"starting", "live", "reconnecting"}).First(&run); err != nil || run.ID == "" {
+		return nil
+	}
+	dir := filepath.Join(s.p.MediaRoot, "..", "overlay-runs", run.ID)
+	b, err := os.ReadFile(filepath.Join(dir, "live.json"))
+	if err != nil {
+		return nil
+	}
+	var m struct {
+		ServerID string            `json:"server_id"`
+		Live     map[string]string `json:"live"`
+		Labels   map[string]string `json:"labels"`
+	}
+	if json.Unmarshal(b, &m) != nil {
+		return nil
+	}
+	o := &runOverlay{runID: run.ID, broadcastID: broadcastID, serverID: m.ServerID, dir: dir, live: m.Live, labels: m.Labels}
+	s.mu.Lock()
+	s.overlays[run.ID] = o
+	s.mu.Unlock()
+	return o
 }
 
 func (s *BroadcastService) forgetOverlay(runID string) {
@@ -656,9 +719,21 @@ type LiveTextEntry struct {
 
 func (s *BroadcastService) activeOverlay(broadcastID string) *runOverlay {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var found *runOverlay
 	for runID, o := range s.overlays {
-		if o.broadcastID == broadcastID && s.engine().IsTracked(runID) {
+		if o.broadcastID != broadcastID {
+			continue
+		}
+		if r, err := RunnerFor(o.serverID); err == nil && r.IsTracked(runID) {
+			found = o
+		}
+	}
+	s.mu.Unlock()
+	if found != nil {
+		return found
+	}
+	if o := s.restoreOverlay(broadcastID); o != nil {
+		if r, err := RunnerFor(o.serverID); err == nil && r.IsTracked(o.runID) {
 			return o
 		}
 	}
@@ -694,12 +769,19 @@ func (s *BroadcastService) SetLiveText(broadcastID, key, text, userID string) er
 	if len(text) > 2000 || strings.ContainsRune(text, 0) {
 		return fieldError("text", "Text must be under 2000 characters.")
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(text), 0o640); err != nil {
+	// Keep the control-plane copy current (it is what LiveTexts reads) and
+	// update the file FFmpeg actually reads, locally or on the agent.
+	if err := atomicWrite(path, text); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
+	if o.serverID != "" && o.serverID != s.p.LocalServerID() {
+		r, err := RunnerFor(o.serverID)
+		if err != nil {
+			return &ConflictError{Message: "The server running this broadcast isn't connected."}
+		}
+		if err := r.SetText(o.runID, path, text); err != nil {
+			return &ConflictError{Message: "Couldn't update the text on the server: " + err.Error()}
+		}
 	}
 	if userID != "" {
 		s.audit.Record(nil, AuditEntry{ActorID: userID, Action: "broadcast.overlay_text_changed", SubjectType: "broadcast",
@@ -808,7 +890,14 @@ func (s *BroadcastService) Stop(id, userID string) error {
 		s.audit.Record(nil, AuditEntry{ActorID: userID, Action: "broadcast.stopped", SubjectType: "broadcast", SubjectID: id,
 			Changes: map[string]any{"run_id": run.ID}})
 	}
-	if err := s.engine().Stop(run.ID); errors.Is(err, broadcast.ErrRunNotFound) {
+	runner, rerr := RunnerFor(deref(run.ServerID))
+	if rerr != nil {
+		// The server is gone; close the run. If the agent comes back with
+		// this run still going, it is told to stop it then.
+		s.finishRun(run.ID, id, broadcast.Stopped, "user_stop", "", false, 0, run.Attempt)
+		return nil
+	}
+	if err := runner.Stop(run.ID); errors.Is(err, broadcast.ErrRunNotFound) {
 		// No process on this node (e.g. lost in a restart): close the run directly.
 		s.finishRun(run.ID, id, broadcast.Stopped, "user_stop", "", false, 0, run.Attempt)
 	}
@@ -1117,7 +1206,7 @@ func (s *BroadcastService) Reconcile(startup bool) {
 	engine := s.engine()
 
 	// 1. Orphaned FFmpeg processes: ours (by env marker) but not tracked.
-	found, err := process.Scan()
+	found, err := process.Scan(LocalNodeID)
 	if err == nil {
 		for runID, id := range found {
 			if engine.IsTracked(runID) {
@@ -1147,12 +1236,27 @@ func (s *BroadcastService) Reconcile(startup bool) {
 		if engine.IsTracked(run.ID) {
 			continue
 		}
+		if run.ServerID != nil && *run.ServerID != s.p.LocalServerID() {
+			continue // remote runs are handled below
+		}
 		if run.Status == string(broadcast.Stopping) {
 			s.finishRun(run.ID, run.BroadcastID, broadcast.Stopped, "user_stop", "", false, 0, run.Attempt)
 			continue
 		}
 		s.p.Logger.Warn("reconcile: run lost its process", "run_id", run.ID, "broadcast_id", run.BroadcastID)
 		s.finishRun(run.ID, run.BroadcastID, broadcast.Failed, "node_lost", "The FFmpeg process was lost (Streamly restarted or the process was killed).", false, 0, 0)
+	}
+
+	// 2b. Remote runs whose server has been gone for more than two minutes.
+	var lost []models.BroadcastRun
+	_ = facades.Orm().Query().Raw(`SELECT r.* FROM broadcast_runs r JOIN streaming_servers s ON s.id = r.server_id
+		WHERE s.kind = 'remote' AND r.status IN ('starting','live','reconnecting','stopping')
+		AND (s.last_heartbeat_at IS NULL OR s.last_heartbeat_at < now() - interval '2 minutes')`).Scan(&lost)
+	for _, run := range lost {
+		if Nodes().Connected(deref(run.ServerID)) {
+			continue
+		}
+		s.finishRun(run.ID, run.BroadcastID, broadcast.Failed, "node_lost", "The server running this broadcast stopped reporting.", false, 0, 0)
 	}
 
 	// 3. Broadcasts stuck in reconnecting with no timer (e.g. after a restart).

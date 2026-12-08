@@ -12,6 +12,8 @@ import (
 	"streamly/app/models"
 	"streamly/app/platform"
 	"streamly/app/services"
+	"streamly/internal/broadcast"
+	"streamly/internal/ffmpeg"
 )
 
 type BroadcastController struct{ svc *services.BroadcastService }
@@ -55,7 +57,11 @@ func (c *BroadcastController) currentRun(broadcastID string) *activeRun {
 	out := &activeRun{ID: run.ID, Status: run.Status, Attempt: run.Attempt, Started: run.StartedAt, LiveAt: run.LiveAt}
 	var outputs []models.BroadcastRunOutput
 	_ = facades.Orm().Query().Where("run_id", run.ID).Find(&outputs)
-	snap, live := platform.Get().Engine().Snapshot(run.ID)
+	var snap broadcast.Snapshot
+	live := false
+	if runner, err := services.RunnerFor(derefStr(run.ServerID)); err == nil {
+		snap, live = runner.Snapshot(run.ID)
+	}
 	live = live && !snap.Exited
 	out.Outputs = make([]runOutput, 0, len(outputs))
 	for _, o := range outputs {
@@ -79,8 +85,8 @@ func (c *BroadcastController) resource(b *models.Broadcast, detailed bool) map[s
 		"id": b.ID, "name": b.Name, "description": b.Description, "status": b.Status,
 		"encoding_profile_id": b.EncodingProfileID, "output_strategy": b.OutputStrategy,
 		"recovery_policy": b.RecoveryPolicy, "created_at": b.CreatedAt, "updated_at": b.UpdatedAt,
-		"overlay_template_id": b.OverlayTemplateID,
-		"current_run":         c.currentRun(b.ID),
+		"overlay_template_id": b.OverlayTemplateID, "server_id": b.ServerID,
+		"current_run": c.currentRun(b.ID),
 	}
 	if b.EncodingProfile != nil {
 		res["encoding_profile"] = map[string]any{"id": b.EncodingProfile.ID, "name": b.EncodingProfile.Name}
@@ -243,7 +249,13 @@ func (c *BroadcastController) Logs(ctx http.Context) http.Response {
 	if !ok {
 		return api.List(ctx, []any{}, map[string]any{"source": "none"})
 	}
-	if lines := platform.Get().Engine().Logs(runID); lines != nil {
+	var run models.BroadcastRun
+	_ = facades.Orm().Query().Where("id", runID).First(&run)
+	var lines []ffmpeg.LogLine
+	if runner, err := services.RunnerFor(derefStr(run.ServerID)); err == nil {
+		lines = runner.Logs(runID)
+	}
+	if lines != nil {
 		return api.List(ctx, lines, map[string]any{"run_id": runID, "source": "live"})
 	}
 	var logs []models.BroadcastLog
@@ -289,7 +301,7 @@ func (c *BroadcastController) DownloadLog(ctx http.Context) http.Response {
 	}
 	path := platform.Get().Engine().LogPath(runID)
 	if _, err := os.Stat(path); err != nil {
-		return api.Fail(ctx, http.StatusNotFound, api.CodeNotFound, "No log file for this run on this server.")
+		return api.Fail(ctx, http.StatusNotFound, api.CodeNotFound, "No log file for this run here. Runs on remote servers keep their full log on that server.")
 	}
 	return ctx.Response().Download(path, "streamly-run-"+filepath.Base(runID)+".log")
 }
@@ -312,4 +324,11 @@ func (c *BroadcastController) SetLiveText(ctx http.Context) http.Response {
 		return fail(ctx, err)
 	}
 	return api.Data(ctx, http.StatusOK, http.Json{"updated": true})
+}
+
+func derefStr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

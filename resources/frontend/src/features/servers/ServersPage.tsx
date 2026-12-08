@@ -1,4 +1,10 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { Server as ServerIcon } from 'lucide-react'
+import { toast } from 'sonner'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { Button } from '@/components/ui/button'
+import { useCan } from '@/features/auth/api'
+import { api } from '@/lib/api'
 import { useState } from 'react'
 import { EmptyState } from '@/components/EmptyState'
 import { Page, PageHeader } from '@/components/PageHeader'
@@ -67,6 +73,7 @@ function ServerCard({ server: s }: { server: Server }) {
         <span className="inline-flex items-center gap-1.5 text-xs"><span className={cn('size-2 rounded-full', st.dot)} />{st.label}</span>
         <span className="tabular text-xs text-muted-foreground">{s.active_runs} of {s.max_concurrent_runs} broadcasts</span>
         <span className="text-xs text-subtle-foreground">heartbeat {timeAgo(s.last_heartbeat_at)}</span>
+        {s.kind === 'remote' && <RemoveServer server={s} />}
       </div>
       <div className="grid gap-6 px-5 py-4 md:grid-cols-4">
         <Meter label="CPU" value={m?.cpu_percent ?? NaN} detail={m ? `load ${m.load_1.toFixed(2)}` : ''} />
@@ -97,5 +104,21 @@ function ServerCard({ server: s }: { server: Server }) {
         {hw.length > 0 && <span>GPU encoders: {hw.map(([k, ok]) => `${k} ${ok ? 'works' : 'unavailable'}`).join(', ')}</span>}
       </div>
     </section>
+  )
+}
+
+function RemoveServer({ server }: { server: Server }) {
+  const can = useCan('servers.manage')
+  const qc = useQueryClient()
+  if (!can) return null
+  return (
+    <ConfirmDialog
+      trigger={<Button variant="ghost" size="sm" className="text-status-fail">Remove</Button>}
+      title={`Remove ${server.name}?`}
+      description="Its agent is disconnected and can't come back without enrolling again. Broadcasts assigned to it move back to this server when you edit them."
+      confirmLabel="Remove server"
+      destructive
+      onConfirm={() => api.delete(`servers/${server.id}`).then(() => { toast.success('Server removed'); qc.invalidateQueries({ queryKey: ['servers'] }) }).catch((e) => toast.error(e.message))}
+    />
   )
 }

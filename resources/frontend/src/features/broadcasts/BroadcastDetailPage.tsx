@@ -19,6 +19,7 @@ import { BroadcastControls } from './BroadcastActions'
 import { BroadcastDialog } from './BroadcastDialog'
 import { BitrateChart, type BitratePoint } from './BitrateChart'
 import { DestinationOutputs } from './DestinationOutputs'
+import { useServers } from '@/features/servers/api'
 import { LiveTextPanel } from './LiveTextPanel'
 import { LogTerminal } from './LogTerminal'
 
@@ -157,6 +158,7 @@ function ConfigSummary({ broadcast: b }: { broadcast: Broadcast }) {
           {v && <dd className="tabular text-xs text-muted-foreground">{v.width}×{v.height}, {v.fps} fps, {v.codec}</dd>}
           {fallbacks.length > 0 && <dd className="mt-1 text-xs text-muted-foreground">Fallbacks: {fallbacks.map((f) => f.source.name).join(', ')}</dd>}
         </div>
+        <ServerLine id={b.server_id} />
         <div>
           <dt className="text-xs text-muted-foreground">Output profile</dt>
           <dd>{b.encoding_profile?.name}</dd>
@@ -256,5 +258,16 @@ function RunRow({ r, broadcastId }: { r: BroadcastRun; broadcastId: string }) {
         <a className="text-xs text-muted-foreground hover:text-foreground" href={`/api/v1/broadcasts/${broadcastId}/logs/download?run=${r.id}`}>Log</a>
       </td>
     </tr>
+  )
+}
+
+function ServerLine({ id }: { id: string | null }) {
+  const { data } = useServers()
+  const srv = id ? data?.find((s) => s.id === id) : data?.find((s) => s.kind === 'local')
+  return (
+    <div>
+      <dt className="text-xs text-muted-foreground">Runs on</dt>
+      <dd>{id ? (srv ? `${srv.name}${srv.status !== 'online' ? ` (${srv.status})` : ''}` : 'Removed server') : 'This server'}</dd>
+    </div>
   )
 }

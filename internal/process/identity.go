@@ -18,6 +18,10 @@ import (
 // by scanning /proc for it.
 const RunEnvKey = "STREAMLY_RUN_ID"
 
+// NodeEnvKey tells which Streamly node started a process, so a control plane
+// and an agent on the same machine never touch each other's processes.
+const NodeEnvKey = "STREAMLY_NODE"
+
 // Identity pins a process beyond its PID: the kernel start time (in clock
 // ticks since boot) and the boot id change if the PID is reused or the
 // machine reboots.
@@ -26,6 +30,7 @@ type Identity struct {
 	StartTicks uint64 `json:"start_ticks"`
 	BootID     string `json:"boot_id"`
 	RunID      string `json:"run_id"`
+	Node       string `json:"node,omitempty"`
 }
 
 var ErrNotOurs = errors.New("process identity does not match")
@@ -61,14 +66,20 @@ func StartTicks(pid int) (uint64, error) {
 }
 
 // RunIDOf returns the STREAMLY_RUN_ID in a process's environment, or "".
+func RunIDOf(pid int) string { return envOf(pid, RunEnvKey) }
+
+// NodeOf returns the STREAMLY_NODE in a process's environment, or "".
+func NodeOf(pid int) string { return envOf(pid, NodeEnvKey) }
+
+// envOf reads one variable from /proc/<pid>/environ.
 // Reading another process's environ only works for our own user (or root),
 // which is exactly the set of processes we may manage.
-func RunIDOf(pid int) string {
+func envOf(pid int, key string) string {
 	b, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "environ"))
 	if err != nil {
 		return ""
 	}
-	prefix := []byte(RunEnvKey + "=")
+	prefix := []byte(key + "=")
 	for _, kv := range bytes.Split(b, []byte{0}) {
 		if bytes.HasPrefix(kv, prefix) {
 			return string(kv[len(prefix):])
@@ -107,8 +118,9 @@ func Verify(id Identity) error {
 	return nil
 }
 
-// Scan lists every live process carrying RunEnvKey, keyed by run id.
-func Scan() (map[string]Identity, error) {
+// Scan lists live processes carrying RunEnvKey started by node (any node
+// when node is ""), keyed by run id.
+func Scan(node ...string) (map[string]Identity, error) {
 	entries, err := os.ReadDir(procRoot)
 	if err != nil {
 		return nil, err
@@ -128,7 +140,11 @@ func Scan() (map[string]Identity, error) {
 		if err != nil {
 			continue
 		}
-		found[runID] = Identity{PID: pid, StartTicks: ticks, BootID: boot, RunID: runID}
+		owner := NodeOf(pid)
+		if len(node) > 0 && node[0] != "" && owner != node[0] {
+			continue
+		}
+		found[runID] = Identity{PID: pid, StartTicks: ticks, BootID: boot, RunID: runID, Node: owner}
 	}
 	return found, nil
 }
