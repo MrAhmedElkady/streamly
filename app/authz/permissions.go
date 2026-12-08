@@ -35,6 +35,7 @@ var Permissions = []Permission{
 	{"servers.manage", "Enroll, edit and remove streaming servers"},
 	{"analytics.view", "View analytics and export reports"},
 	{"settings.manage", "Change system settings"},
+	{"system.update", "Install Streamly updates from the panel"},
 	{"users.manage", "Manage users and roles"},
 	{"audit.view", "View the audit log"},
 	{"api_tokens.manage", "Manage own API tokens"},

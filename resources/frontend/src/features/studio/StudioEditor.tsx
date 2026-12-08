@@ -66,7 +66,6 @@ function Editor({ templateId, description }: { templateId: string; description: 
   const [preview, setPreview] = useState<{ url: string | null; loading: boolean; error?: string } | null>(null)
 
   const assets = useMemo(() => new Map<string, MediaAsset>((images.data ?? []).map((a) => [a.id, a])), [images.data])
-  const backgroundUrl = bgSource ? `/api/v1/sources/${bgSource}/snapshot` : null
 
   const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname)
   useEffect(() => {
@@ -127,7 +126,7 @@ function Editor({ templateId, description }: { templateId: string; description: 
       <div className="flex min-h-0 flex-1">
         <aside className="hidden w-64 shrink-0 border-r border-border bg-surface lg:block"><LayersPanel /></aside>
         <div className="flex min-w-0 flex-1 flex-col">
-          <Stage assets={assets} backgroundUrl={backgroundUrl} startedAt={startedAt} />
+          <Stage assets={assets} backgroundSourceId={bgSource} startedAt={startedAt} />
           <TimelineBar />
         </div>
         <aside className="w-80 shrink-0 overflow-y-auto border-l border-border bg-surface"><PropertiesPanel /></aside>

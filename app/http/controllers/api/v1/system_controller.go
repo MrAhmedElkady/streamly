@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"streamly/app/services"
 	"streamly/internal/buildinfo"
 	"time"
 
@@ -38,4 +39,28 @@ func (c *SystemController) Info(ctx http.Context) http.Response {
 		"version":         buildinfo.Version,
 		"goravel_version": support.Version,
 	})
+}
+
+// Update reports the running version, the latest release and the progress of
+// an update. ?refresh=1 checks GitHub now instead of using the 10-minute cache.
+func (c *SystemController) Update(ctx http.Context) http.Response {
+	info := services.Updates().Info(ctx, ctx.Request().Query("refresh") == "1")
+	return api.Data(ctx, http.StatusOK, info)
+}
+
+// RequestUpdate asks the root-run updater to install a release.
+func (c *SystemController) RequestUpdate(ctx http.Context) http.Response {
+	var in struct {
+		Version string `json:"version"`
+	}
+	if res, ok := bind(ctx, &in); !ok {
+		return res
+	}
+	st, err := services.Updates().Request(in.Version)
+	if err != nil {
+		return fail(ctx, err)
+	}
+	services.NewAuditService().Record(ctx, services.AuditEntry{Action: "system.update_requested", ActorID: userID(ctx),
+		SubjectType: "system", Changes: map[string]any{"from": buildinfo.Version, "to": in.Version}})
+	return api.Data(ctx, http.StatusAccepted, st)
 }

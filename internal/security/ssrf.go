@@ -133,14 +133,69 @@ func (p *Policy) DialContext(ctx context.Context, network, address string) (net.
 	if err != nil {
 		return nil, err
 	}
-	var lastErr error
-	for _, a := range addrs {
-		conn, err := p.dialer.DialContext(ctx, network, net.JoinHostPort(a.String(), port))
-		if err == nil {
-			return conn, nil
-		}
-		lastErr = err
+	return p.dialAddrs(ctx, network, addrs, port)
+}
+
+// dialStagger is how long one address gets before the next is tried too.
+var dialStagger = 300 * time.Millisecond
+
+// dialAddrs races the vetted addresses (Happy Eyeballs, RFC 8305 style): the
+// next address starts after dialStagger, or at once when the previous one
+// fails, and the first connection wins. CDNs often publish addresses that
+// black-hole; dialing them one after another waited the full timeout for
+// each (20+ s before an IPTV stream started).
+func (p *Policy) dialAddrs(ctx context.Context, network string, addrs []netip.Addr, port string) (net.Conn, error) {
+	if len(addrs) == 1 {
+		return p.dialer.DialContext(ctx, network, net.JoinHostPort(addrs[0].String(), port))
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	type result struct {
+		conn net.Conn
+		err  error
+	}
+	results := make(chan result, len(addrs))
+	failed := make(chan struct{}, len(addrs))
+	go func() {
+		for i, a := range addrs {
+			if i > 0 {
+				select {
+				case <-time.After(dialStagger):
+				case <-failed: // the previous attempt failed: do not wait
+				case <-ctx.Done():
+					for range addrs[i:] {
+						results <- result{err: ctx.Err()}
+					}
+					return
+				}
+			}
+			go func(a netip.Addr) {
+				conn, err := p.dialer.DialContext(ctx, network, net.JoinHostPort(a.String(), port))
+				if err != nil {
+					failed <- struct{}{}
+				}
+				results <- result{conn, err}
+			}(a)
+		}
+	}()
+
+	var lastErr error
+	for i := range addrs {
+		r := <-results
+		if r.err == nil {
+			cancel()
+			// Close the connections that lose the race.
+			go func(left int) {
+				for range left {
+					if l := <-results; l.conn != nil {
+						_ = l.conn.Close()
+					}
+				}
+			}(len(addrs) - i - 1)
+			return r.conn, nil
+		}
+		lastErr = r.err
+	}
+	cancel()
 	return nil, lastErr
 }
 

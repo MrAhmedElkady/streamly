@@ -7,6 +7,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
 import type { LogLine } from '@/types/api'
 import { useBroadcastLogs } from './api'
+import { copyText } from '@/lib/browser'
 
 type LevelFilter = 'all' | 'warning' | 'error'
 const RENDER_LIMIT = 1500
@@ -46,7 +47,12 @@ export function LogTerminal({ broadcastId }: { broadcastId: string }) {
   }
 
   const copy = async () => {
-    await navigator.clipboard.writeText(lines.map((l) => `[${l.level}] ${l.message}`).join('\n'))
+    try {
+      await copyText(lines.map((l) => `[${l.level}] ${l.message}`).join('\n'))
+    } catch (e) {
+      toast.error((e as Error).message)
+      return
+    }
     toast.success(`Copied ${lines.length} lines`)
   }
 

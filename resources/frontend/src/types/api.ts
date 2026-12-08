@@ -50,7 +50,7 @@ export interface Source {
   url: string
   file_path: string
   asset_ids?: string[]
-  options: { timeout_seconds?: number; reconnect: boolean; loop?: boolean }
+  options: { timeout_seconds?: number; reconnect: boolean; loop?: boolean; user_agent?: string; referer?: string }
   probe: MediaInfo | null
   health_status: HealthStatus
   last_error: string | null

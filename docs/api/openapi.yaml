@@ -152,6 +152,92 @@
         }
       }
     },
+    "/system/update": {
+      "get": {
+        "summary": "Running version, latest release, update progress (?refresh=1 checks GitHub now)",
+        "tags": [
+          "system"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Running version, latest release, update progress (?refresh=1 checks GitHub now)"
+              }
+            }
+          }
+        },
+        "x-permission": "system.update",
+        "description": "Requires the `system.update` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      },
+      "post": {
+        "summary": "Install a release through the install.sh updater (owner; body {version})",
+        "tags": [
+          "system"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Install a release through the install.sh updater (owner; body {version})"
+              }
+            }
+          }
+        },
+        "x-permission": "system.update",
+        "description": "Requires the `system.update` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
     "/system/capabilities": {
       "get": {
         "summary": "Detected FFmpeg version, encoders, protocols and filters",
@@ -418,6 +504,102 @@
         }
       }
     },
+    "/sources/m3u": {
+      "post": {
+        "summary": "Read an IPTV/M3U channel playlist (URL or text) and list its channels; saves nothing",
+        "tags": [
+          "sources"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/M3UInput"
+              }
+            }
+          }
+        },
+        "x-permission": "sources.manage",
+        "description": "Requires the `sources.manage` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
+    "/sources/import": {
+      "post": {
+        "summary": "Create sources from chosen playlist channels (up to 200); probed one at a time",
+        "tags": [
+          "sources"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelImport"
+              }
+            }
+          }
+        },
+        "x-permission": "sources.manage",
+        "description": "Requires the `sources.manage` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
     "/sources/{id}/probe": {
       "post": {
         "summary": "Probe a source with ffprobe now",
@@ -454,6 +636,54 @@
           },
           "419": {
             "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
+    "/sources/{id}/preview/{file}": {
+      "get": {
+        "summary": "Live 360p HLS preview of a source (index.m3u8 starts it; segments follow). Stops when idle",
+        "tags": [
+          "sources"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-permission": "sources.view",
+        "description": "Requires the `sources.view` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
           },
           "429": {
             "$ref": "#/components/responses/Error"
@@ -3425,6 +3655,61 @@
               },
               "loop": {
                 "type": "boolean"
+              },
+              "user_agent": {
+                "type": "string",
+                "maxLength": 512,
+                "description": "hls (any http/https input): User-Agent header"
+              },
+              "referer": {
+                "type": "string",
+                "maxLength": 2048,
+                "description": "hls: Referer header (http/https URL)"
+              }
+            }
+          }
+        }
+      },
+      "M3UInput": {
+        "type": "object",
+        "description": "One of url (fetched by the server, max 16 MB, egress policy applies) or content (max 3 MB).",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          }
+        }
+      },
+      "ChannelImport": {
+        "type": "object",
+        "required": [
+          "channels"
+        ],
+        "properties": {
+          "channels": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "url"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "user_agent": {
+                  "type": "string"
+                },
+                "referer": {
+                  "type": "string"
+                }
               }
             }
           }

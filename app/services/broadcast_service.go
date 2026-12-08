@@ -596,6 +596,24 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 		byID[profiles[i].ID] = &profiles[i]
 	}
 
+	// HLS master playlists: hand FFmpeg the single variant that suits the
+	// tallest output, instead of letting it pull several variants at once.
+	maxHeight := 0
+	for _, p := range profiles {
+		if p.Video.Encoder == "copy" || p.Video.Height == 0 {
+			maxHeight = 0
+			break
+		}
+		maxHeight = max(maxHeight, p.Video.Height)
+	}
+	if input.Type == ffmpeg.InputHLS {
+		before := input.URL
+		s.sources.PinHLSVariant(context.Background(), &input, maxHeight)
+		if input.URL != before {
+			secrets = append(secrets, input.URL)
+		}
+	}
+
 	spec := broadcast.RunSpec{RunID: runID, BroadcastID: b.ID, Secrets: secrets}
 
 	var compiled *overlay.Compiled

@@ -30,7 +30,9 @@ type InputSpec struct {
 	Reconnect     bool          // HTTP-level reconnects for HLS
 	HasAudio      bool          // from probe; when false a silent track is generated
 	HasVideo      bool
-	ForceRealtime bool // -re; default on for files
+	ForceRealtime bool   // -re; default on for files
+	UserAgent     string // HTTP inputs: User-Agent header
+	Referer       string // HTTP inputs: Referer header
 }
 
 type OutputFormat string
@@ -223,6 +225,7 @@ func inputArgs(in InputSpec) ([]string, error) {
 		if in.Reconnect {
 			args = append(args, "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "5")
 		}
+		args = append(args, HTTPHeaderArgs(in.UserAgent, in.Referer)...)
 		args = append(args, "-rw_timeout", rw, "-live_start_index", "-3")
 	case InputRTMP:
 		u, err := url.Parse(in.URL)
@@ -427,4 +430,17 @@ func BuildSnapshotArgs(input *InputSpec, width, height int, graph string, extra 
 		args = append(args, "-ss", strconv.FormatFloat(atSeconds, 'f', 3, 64))
 	}
 	return append(args, "-frames:v", "1", "-f", "image2", "-c:v", "png", out), nil
+}
+
+// HTTPHeaderArgs returns the input options that set the User-Agent and
+// Referer of HTTP requests (empty values are left out).
+func HTTPHeaderArgs(userAgent, referer string) []string {
+	var args []string
+	if userAgent != "" {
+		args = append(args, "-user_agent", userAgent)
+	}
+	if referer != "" {
+		args = append(args, "-referer", referer)
+	}
+	return args
 }

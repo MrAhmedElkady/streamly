@@ -128,3 +128,23 @@ func TestProfileHashStable(t *testing.T) {
 	b.Video.BitrateKbps = 6000
 	assert.NotEqual(t, a.Hash(), b.Hash())
 }
+
+func TestBuildArgsHTTPHeaders(t *testing.T) {
+	spec := baseSpec()
+	spec.Input.UserAgent = "VLC/3.0.20 LibVLC/3.0.20"
+	spec.Input.Referer = "https://player.example.com/"
+	args, err := BuildArgs(spec)
+	require.NoError(t, err)
+	ua, ref, in := indexOf(args, "-user_agent"), indexOf(args, "-referer"), indexOf(args, "-i")
+	require.Positive(t, ua)
+	require.Positive(t, ref)
+	assert.Equal(t, "VLC/3.0.20 LibVLC/3.0.20", args[ua+1], "one argument, spaces kept")
+	assert.Equal(t, "https://player.example.com/", args[ref+1])
+	assert.Less(t, ua, in, "headers are input options")
+	assert.Less(t, ref, in)
+
+	none, err := BuildArgs(baseSpec())
+	require.NoError(t, err)
+	assert.Equal(t, -1, indexOf(none, "-user_agent"))
+	assert.Equal(t, -1, indexOf(none, "-referer"))
+}

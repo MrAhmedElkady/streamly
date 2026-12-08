@@ -39,7 +39,7 @@ COPY --from=backend /streamly-agent /app/streamly-agent
 COPY docker/entrypoint.sh /app/entrypoint.sh
 RUN mkdir -p /app/storage && chown streamly /app/storage
 USER streamly
-ENV APP_ENV=production APP_HOST=0.0.0.0 APP_PORT=3000 HOME=/app/storage XDG_CACHE_HOME=/tmp \
+ENV APP_ENV=production APP_HOST=0.0.0.0 APP_PORT=3000 HOME=/app/storage XDG_CACHE_HOME=/tmp STREAMLY_RUNTIME=docker \
     DB_DATABASE=/app/storage/streamly.db
 EXPOSE 3000
 # Readiness without curl in the image: the binary itself is the client.

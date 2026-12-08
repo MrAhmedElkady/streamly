@@ -11,6 +11,9 @@ export const sourceSchema = z
     timeout_seconds: z.coerce.number<number>().int().min(3, 'At least 3 seconds.').max(120, 'At most 120 seconds.'),
     reconnect: z.boolean(),
     loop: z.boolean(),
+    // HTTP sources: headers some IPTV servers require.
+    user_agent: z.string().trim().max(512, 'At most 512 characters.'),
+    referer: z.string().trim().max(2048).refine((v) => !v || /^https?:\/\/\S+$/.test(v), 'Enter a full http(s) address.'),
   })
   .superRefine((v, ctx) => {
     const schemes: Record<string, string[]> = { hls: ['http:', 'https:'], rtmp: ['rtmp:', 'rtmps:'], srt: ['srt:'] }

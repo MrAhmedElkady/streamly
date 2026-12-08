@@ -3,6 +3,8 @@ import type { MediaAsset } from '@/types/api'
 import { ElementView } from './ElementView'
 import { byZ, useStudio } from './store'
 import type { OverlayElement } from './types'
+import { uuid } from '@/lib/browser'
+import { SourcePreview } from './SourcePreview'
 
 type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
 const HANDLES: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
@@ -19,7 +21,7 @@ interface DragState {
   moved: boolean
 }
 
-export function Stage({ assets, backgroundUrl, startedAt }: { assets: Map<string, MediaAsset>; backgroundUrl: string | null; startedAt: number }) {
+export function Stage({ assets, backgroundSourceId, startedAt }: { assets: Map<string, MediaAsset>; backgroundSourceId: string | null; startedAt: number }) {
   const scene = useStudio((s) => s.scene)!
   const selectedId = useStudio((s) => s.selectedId)
   const time = useStudio((s) => s.time)
@@ -139,7 +141,7 @@ export function Stage({ assets, backgroundUrl, startedAt }: { assets: Map<string
       }
       if (mod && e.key.toLowerCase() === 'd') {
         e.preventDefault()
-        const copy = { ...sel, id: crypto.randomUUID(), name: `${sel.name} copy`, x: sel.x + 24, y: sel.y + 24, z: Math.max(...st.scene!.elements.map((x) => x.z)) + 1 }
+        const copy = { ...sel, id: uuid(), name: `${sel.name} copy`, x: sel.x + 24, y: sel.y + 24, z: Math.max(...st.scene!.elements.map((x) => x.z)) + 1 }
         st.commit((s) => ({ ...s, elements: [...s.elements, copy] }))
         st.select(copy.id)
         return
@@ -161,11 +163,12 @@ export function Stage({ assets, backgroundUrl, startedAt }: { assets: Map<string
         <div
           className="absolute top-0 left-0 origin-top-left overflow-hidden"
           style={{ width: CW, height: CH, transform: `scale(${zoom})`,
-            background: backgroundUrl ? `center / cover no-repeat url(${backgroundUrl})` : 'repeating-conic-gradient(#202326 0% 25%, #1a1c1f 0% 50%) 0 0 / 64px 64px' }}
+            background: backgroundSourceId ? '#000' : 'repeating-conic-gradient(#202326 0% 25%, #1a1c1f 0% 50%) 0 0 / 64px 64px' }}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
         >
+          {backgroundSourceId && <SourcePreview key={backgroundSourceId} sourceId={backgroundSourceId} />}
           {ordered.filter((el) => el.visible).map((el) => (
             <div key={el.id} onPointerDown={(e) => onPointerDown(e, el)} style={{ cursor: el.locked ? 'default' : 'move' }}>
               <ElementView el={el} t={time} assets={assets} startedAt={startedAt} />

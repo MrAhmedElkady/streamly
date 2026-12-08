@@ -16,6 +16,15 @@ func init() {
 		"ffmpeg_path":  config.Env("STREAMLY_FFMPEG_PATH", "ffmpeg"),
 		"ffprobe_path": config.Env("STREAMLY_FFPROBE_PATH", "ffprobe"),
 
+		// Updates from the panel: the GitHub repository releases come from, a
+		// token with read access when it is private, and the directory the
+		// install.sh-managed updater watches (see Settings → Updates).
+		"update_repo":  config.Env("STREAMLY_REPO", "MrAhmedElkady/streamly"),
+		"github_token": config.Env("STREAMLY_GITHUB_TOKEN", ""),
+		"update_dir":   config.Env("STREAMLY_UPDATE_DIR", "/var/lib/streamly/update"),
+		// "docker" in the official image: the panel then explains how to pull.
+		"runtime": config.Env("STREAMLY_RUNTIME", ""),
+
 		// Name of this machine in the Servers list.
 		"node_name": config.Env("STREAMLY_NODE_NAME", "local"),
 

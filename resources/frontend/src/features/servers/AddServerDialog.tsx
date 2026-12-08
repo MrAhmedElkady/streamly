@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useCan } from '@/features/auth/api'
 import { api } from '@/lib/api'
+import { copyText } from '@/lib/browser'
 
 /** Creates a single-use enrollment token and shows the agent commands. */
 export function AddServerDialog() {
@@ -25,7 +26,12 @@ export function AddServerDialog() {
     }
   }
   const copy = async (text: string) => {
-    await navigator.clipboard.writeText(text)
+    try {
+      await copyText(text)
+    } catch (e) {
+      toast.error((e as Error).message)
+      return
+    }
     setCopied(text)
     setTimeout(() => setCopied(null), 1500)
   }

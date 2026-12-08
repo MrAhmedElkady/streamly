@@ -87,7 +87,8 @@ bash install.sh
 7. **Creates and starts the `streamly` systemd service** (hardened: runs as its
    own user, read-only system, private /tmp). It opens the port in ufw or
    firewalld if one is active, and waits until the health check passes.
-8. With `--domain`: installs Caddy and configures HTTPS for the domain.
+8. **Sets up the updater** so the panel can install new releases (Settings → Updates).
+9. With `--domain`: installs Caddy and configures HTTPS for the domain.
 
 At the end it prints the URL, the admin email and the password.
 
@@ -183,7 +184,58 @@ Create another owner from the command line:
 sudo -u streamly bash -c 'set -a; . /etc/streamly/streamly.env; cd /var/lib/streamly; streamly artisan streamly:create-owner'
 ```
 
+## Using Streamly
+
+### Stream an HLS link or IPTV channel
+
+**Sources → Add source → HLS / HTTP**, then paste the link, for example a
+`.m3u8` playlist or a plain HTTP stream from an IPTV provider. Streamly checks it
+right away (resolution, frame rate, codecs). If the server requires them, open
+**HTTP headers** and set a User-Agent or Referer. Then create a destination and
+a broadcast that uses the source, and press **Go live**.
+
+When a link is an HLS *master* playlist with several qualities, Streamly picks
+the one quality that matches your output (for example 720p) before starting.
+FFmpeg then downloads one stream instead of several, which matters a lot on a
+slow connection.
+
+### Import a channel list (IPTV / M3U)
+
+**Sources → Import playlist** reads an M3U channel list from a link (your IPTV
+provider's `get.php?…type=m3u_plus` URL, for example), a file, or pasted text.
+Search the channels, filter by group, tick the ones you want, and **Add**:
+each becomes a source with its name, and with the User-Agent or Referer from
+the playlist (`#EXTVLCOPT` lines). Up to 200 channels per import; they are
+checked one at a time, because many IPTV accounts allow only one connection.
+
+Free public channels are often unstable: a channel that is "Reachable" when
+added can freeze later. The Studio preview tells you when a source stops
+sending video.
+
+### Studio
+
+The Studio shows the chosen source as a smooth live preview behind your
+overlay (a light 360p stream made on the server, started on demand and stopped
+when you leave). It works over plain `http://SERVER_IP:3000` as well as HTTPS.
+
+### Telegram and other RTMP destinations
+
+`End of file` from an RTMP server means it closed the connection. For
+Telegram, start the live stream in the app first (**Stream with… → Start
+streaming**), and copy a fresh server URL and stream key each time you revoke
+them. A source that delivers video too slowly (speed well below 1.0× in the
+log) also makes the server give up; the log of the run shows the speed.
+
 ## Upgrade, roll back, uninstall
+
+**From the panel:** Settings → **Updates** shows the installed and the latest
+version with its release notes. **Update** installs it the same way as the
+command below (database backup, health check, automatic rollback), and the
+panel reloads on the new version. For a private repository, set
+`STREAMLY_GITHUB_TOKEN` in `/etc/streamly/streamly.env` (the installer does it
+when you install with that variable set).
+
+**From the command line:**
 
 ```bash
 sudo bash /opt/streamly/install.sh --upgrade                  # latest release

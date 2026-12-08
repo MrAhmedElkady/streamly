@@ -488,6 +488,10 @@ STREAMLY_NODE_NAME=$(hostname -s 2>/dev/null || echo local)
 STREAMLY_MAX_CONCURRENT_RUNS=4
 STREAMLY_TRUSTED_PROXIES=$([ -n "$DOMAIN" ] && echo 127.0.0.1)
 STREAMLY_EGRESS_ALLOW=
+# Updates from the panel (Settings → Updates)
+STREAMLY_REPO=$REPO
+STREAMLY_GITHUB_TOKEN=$GITHUB_TOKEN
+STREAMLY_UPDATE_DIR=$DATA_DIR/update
 STREAMLY_METRICS_TOKEN=
 
 # Optional: email notifications
@@ -548,16 +552,95 @@ LimitNOFILE=65536
 [Install]
 WantedBy=multi-user.target
 EOF
+	write_updater
 	run "systemctl daemon-reload" systemctl daemon-reload
+	run "Enable updater" systemctl enable --now streamly-update.path
 	ok "Service file written to $SERVICE_FILE"
+}
+
+# The panel cannot update itself: Streamly runs unprivileged. It writes the
+# wanted version to $DATA_DIR/update/request; this path unit notices, and
+# streamly-update.service (root) runs install.sh --upgrade for that version.
+write_updater() {
+	install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA_DIR/update"
+	cat >/usr/local/sbin/streamly-update <<'UPDATER'
+#!/bin/bash
+# Installs the Streamly version requested from the panel. Run as root by
+# streamly-update.service; written by install.sh.
+set -u
+DIR=/var/lib/streamly/update
+REQ=$DIR/request
+STATUS=$DIR/status.json
+LOG=$DIR/update.log
+[ -f "$REQ" ] || exit 0
+version=$(head -c 64 "$REQ" | tr -d '[:space:]')
+rm -f "$REQ"
+
+status() { # state message
+	local tmp
+	tmp=$(mktemp "$DIR/.status.XXXXXX")
+	printf '{"state":"%s","version":"%s","message":"%s","updated_at":"%s"}\n' \
+		"$1" "$version" "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$tmp"
+	chmod 0644 "$tmp"
+	mv -f "$tmp" "$STATUS"
+}
+
+if ! [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+	version=""
+	status failed "The requested version is not valid."
+	exit 1
+fi
+status running "Installing $version"
+# STREAMLY_REPO and STREAMLY_GITHUB_TOKEN (private repositories)
+set -a
+# shellcheck disable=SC1091
+. /etc/streamly/streamly.env
+set +a
+export STREAMLY_GITHUB_TOKEN="${STREAMLY_GITHUB_TOKEN:-}"
+if bash /opt/streamly/install.sh --upgrade --version "$version" --yes >"$LOG" 2>&1; then
+	status succeeded "Updated to $version"
+else
+	msg=$(sed 's/\x1b\[[0-9;]*m//g' "$LOG" | grep -E 'rolled back|✗' | tail -1 | tr -d '"\\' | sed 's/^[[:space:]✗]*//' | cut -c1-200)
+	status failed "${msg:-The update failed. Details: $LOG}"
+fi
+UPDATER
+	sed -i "s|^DIR=/var/lib/streamly/update$|DIR=$DATA_DIR/update|" /usr/local/sbin/streamly-update
+	chmod 0750 /usr/local/sbin/streamly-update
+	cat >/etc/systemd/system/streamly-update.service <<EOF
+[Unit]
+Description=Install a Streamly update requested from the panel
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/streamly-update
+TimeoutStartSec=900
+EOF
+	cat >/etc/systemd/system/streamly-update.path <<EOF
+[Unit]
+Description=Watch for Streamly update requests
+
+[Path]
+PathExists=$DATA_DIR/update/request
+Unit=streamly-update.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
 }
 
 install_binary() {
 	install -m 0755 "$TMP_DIR/streamly" "$INSTALL_DIR/streamly.new"
 	mv -f "$INSTALL_DIR/streamly.new" "$INSTALL_DIR/streamly"
 	ln -sf "$INSTALL_DIR/streamly" /usr/local/bin/streamly
-	[ -f "$TMP_DIR/install.sh" ] && install -m 0755 "$TMP_DIR/install.sh" "$INSTALL_DIR/install.sh"
-	[ -f "${BASH_SOURCE[0]:-}" ] && install -m 0755 "${BASH_SOURCE[0]}" "$INSTALL_DIR/install.sh" 2>/dev/null || true
+	# Keep the installer for upgrades: the release's own copy, which may be
+	# newer than the one running now; this script only when the archive has none.
+	if [ -f "$TMP_DIR/install.sh" ]; then
+		install -m 0755 "$TMP_DIR/install.sh" "$INSTALL_DIR/install.sh.new"
+		mv -f "$INSTALL_DIR/install.sh.new" "$INSTALL_DIR/install.sh"
+	elif [ -f "${BASH_SOURCE[0]:-}" ] && [ "$(readlink -f "${BASH_SOURCE[0]}")" != "$INSTALL_DIR/install.sh" ]; then
+		install -m 0755 "${BASH_SOURCE[0]}" "$INSTALL_DIR/install.sh"
+	fi
 	ok "Installed $INSTALL_DIR/streamly (linked as /usr/local/bin/streamly)"
 }
 
@@ -686,6 +769,11 @@ do_upgrade() {
 	cp -p "$INSTALL_DIR/streamly" "$INSTALL_DIR/streamly.previous" 2>/dev/null || true
 
 	install_binary
+	grep -q '^STREAMLY_UPDATE_DIR=' "$ENV_FILE" || {
+		set_env STREAMLY_REPO "$REPO"
+		set_env STREAMLY_GITHUB_TOKEN "$GITHUB_TOKEN"
+		set_env STREAMLY_UPDATE_DIR "$DATA_DIR/update"
+	}
 	write_service
 	if ! (migrate_and_seed 2>/dev/null) || ! { systemctl start streamly >>"$LOG_FILE" 2>&1 && wait_healthy; }; then
 		warn "Upgrade failed; restoring the previous version and database"
@@ -707,7 +795,9 @@ do_upgrade() {
 do_uninstall() {
 	step "Uninstalling Streamly"
 	systemctl disable --now streamly >>"$LOG_FILE" 2>&1 || true
-	rm -f "$SERVICE_FILE" /usr/local/bin/streamly
+	systemctl disable --now streamly-update.path >>"$LOG_FILE" 2>&1 || true
+	rm -f "$SERVICE_FILE" /usr/local/bin/streamly /usr/local/sbin/streamly-update \
+		/etc/systemd/system/streamly-update.service /etc/systemd/system/streamly-update.path
 	systemctl daemon-reload >>"$LOG_FILE" 2>&1 || true
 	rm -rf "$INSTALL_DIR"
 	ok "Service and binary removed"

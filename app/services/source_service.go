@@ -61,6 +61,21 @@ func (s *SourceService) normalize(ctx context.Context, in SourceInput, src *mode
 	if in.Options.TimeoutSeconds < 3 || in.Options.TimeoutSeconds > 120 {
 		return fieldError("options.timeout_seconds", "Timeout must be between 3 and 120 seconds.")
 	}
+	if in.Type == "hls" {
+		if err := validHeader(in.Options.UserAgent, 512); err != nil {
+			return fieldError("options.user_agent", "User-Agent "+err.Error())
+		}
+		if in.Options.Referer != "" {
+			if err := validHeader(in.Options.Referer, 2048); err != nil {
+				return fieldError("options.referer", "Referer "+err.Error())
+			}
+			if u, err := url.Parse(in.Options.Referer); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return fieldError("options.referer", "Referer must be an http(s) address.")
+			}
+		}
+	} else {
+		in.Options.UserAgent, in.Options.Referer = "", ""
+	}
 	src.Name, src.Type, src.Options = in.Name, in.Type, in.Options
 
 	switch in.Type {
@@ -174,6 +189,16 @@ func (s *SourceService) writeConcatList(src *models.Source) (string, error) {
 }
 
 func (s *SourceService) Create(ctx context.Context, in SourceInput, userID string) (*models.Source, error) {
+	src, err := s.create(ctx, in, userID)
+	if err != nil {
+		return nil, err
+	}
+	s.ProbeAsync(src.ID)
+	return src, nil
+}
+
+// create validates and stores a source without probing it.
+func (s *SourceService) create(ctx context.Context, in SourceInput, userID string) (*models.Source, error) {
 	src := &models.Source{Model: models.Model{ID: models.NewID()}, HealthStatus: "unknown", CreatedBy: &userID}
 	if err := s.normalize(ctx, in, src); err != nil {
 		return nil, err
@@ -184,7 +209,6 @@ func (s *SourceService) Create(ctx context.Context, in SourceInput, userID strin
 	if err := facades.Orm().Query().Create(src); err != nil {
 		return nil, err
 	}
-	s.ProbeAsync(src.ID)
 	return src, nil
 }
 
@@ -212,6 +236,7 @@ func (s *SourceService) Update(ctx context.Context, id string, in SourceInput) (
 		return nil, err
 	}
 	s.ProbeAsync(src.ID)
+	StopPreview(src.ID)
 	return src, nil
 }
 
@@ -237,6 +262,7 @@ func (s *SourceService) Delete(id string) error {
 	if inUse {
 		return &ConflictError{Message: "This source is used by a broadcast. Remove it from those broadcasts first."}
 	}
+	StopPreview(src.ID)
 	_, err = facades.Orm().Query().Delete(src)
 	return err
 }
@@ -256,6 +282,8 @@ func (s *SourceService) Input(src *models.Source) (ffmpeg.InputSpec, error) {
 		Timeout:   time.Duration(src.Options.TimeoutSeconds) * time.Second,
 		Reconnect: src.Options.Reconnect,
 		Loop:      src.Options.Loop,
+		UserAgent: src.Options.UserAgent,
+		Referer:   src.Options.Referer,
 		HasAudio:  true,
 		HasVideo:  true,
 	}
@@ -323,6 +351,7 @@ func (s *SourceService) ProbeNow(ctx context.Context, id string) (*models.Source
 			}
 			info, err = ffmpeg.Probe(ctx, ffmpeg.ExecRunner{}, s.p.FFprobePath, in.URL, ffmpeg.ProbeOptions{
 				Timeout: in.Timeout + 5*time.Second, Env: env, ProtocolWhitelist: whitelist,
+				UserAgent: in.UserAgent, Referer: in.Referer,
 			})
 		}
 	}
@@ -417,3 +446,17 @@ func capitalize(s string) string {
 }
 
 var _ = fmt.Sprintf
+
+// validHeader rejects header values that are too long or could inject other
+// headers or FFmpeg options (control characters, newlines).
+func validHeader(v string, max int) error {
+	if len(v) > max {
+		return fmt.Errorf("must be at most %d characters.", max)
+	}
+	for _, r := range v {
+		if r < 0x20 || r == 0x7f {
+			return errors.New("must not contain control characters.")
+		}
+	}
+	return nil
+}

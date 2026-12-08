@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/goravel/framework/contracts/http"
@@ -83,4 +84,58 @@ func (c *SourceController) Probe(ctx http.Context) http.Response {
 		return fail(ctx, err)
 	}
 	return api.Data(ctx, http.StatusOK, services.SourceResource(src))
+}
+
+// ReadM3U reads an IPTV/M3U channel playlist (URL or text) and lists its
+// channels without saving anything.
+func (c *SourceController) ReadM3U(ctx http.Context) http.Response {
+	var in services.M3UInput
+	if res, ok := bind(ctx, &in); !ok {
+		return res
+	}
+	channels, err := c.svc.ReadM3U(ctx, in)
+	if err != nil {
+		return fail(ctx, err)
+	}
+	return api.Data(ctx, http.StatusOK, http.Json{"channels": channels, "max_import": services.MaxImportChannels})
+}
+
+// ImportChannels creates one source per chosen channel.
+func (c *SourceController) ImportChannels(ctx http.Context) http.Response {
+	var in struct {
+		Channels []services.ImportChannel `json:"channels"`
+	}
+	if res, ok := bind(ctx, &in); !ok {
+		return res
+	}
+	results, err := c.svc.ImportChannels(ctx, in.Channels, userID(ctx))
+	if err != nil {
+		return fail(ctx, err)
+	}
+	return api.Data(ctx, http.StatusCreated, http.Json{"results": results})
+}
+
+// Preview serves the live 360p preview of a source (Studio background):
+// GET …/preview/index.m3u8 starts it and waits for the first segments; the
+// segments follow. It stops by itself when nobody asks for it.
+func (c *SourceController) Preview(ctx http.Context) http.Response {
+	id, file := ctx.Request().Route("id"), ctx.Request().Route("file")
+	ctx.Response().Header("Cache-Control", "no-store")
+	if file == "index.m3u8" {
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		b, err := services.Previews().Playlist(pctx, id)
+		if err != nil {
+			return fail(ctx, err)
+		}
+		return ctx.Response().Data(http.StatusOK, "application/vnd.apple.mpegurl", b)
+	}
+	b, err := services.Previews().Segment(id, file)
+	if err != nil {
+		if errors.Is(err, services.ErrPreviewFile) {
+			return api.Fail(ctx, http.StatusNotFound, api.CodeNotFound, "Not found.")
+		}
+		return fail(ctx, err)
+	}
+	return ctx.Response().Data(http.StatusOK, "video/mp2t", b)
 }

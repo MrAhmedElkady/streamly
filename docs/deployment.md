@@ -51,9 +51,11 @@ What it creates:
 | `/var/lib/streamly/storage/` | media, fonts, overlays, run logs |
 | `/var/lib/streamly/backups/` | database copies made before each upgrade (last five) |
 | `/etc/systemd/system/streamly.service` | the service unit |
+| `streamly-update.path`, `streamly-update.service`, `/usr/local/sbin/streamly-update` | the updater: the panel writes the wanted version to `/var/lib/streamly/update/request`; the path unit runs the updater as root, which runs `install.sh --upgrade` and writes `status.json` |
 | `/var/log/streamly-install.log` | what the installer did |
 
-Upgrades: `sudo bash /opt/streamly/install.sh --upgrade [--version vX.Y.Z]`.
+Upgrades: from the panel (Settings → Updates), or
+`sudo bash /opt/streamly/install.sh --upgrade [--version vX.Y.Z]`.
 It backs up the database, replaces the binary, migrates, and checks health. If
 the new version does not come up, it restores the previous binary and
 database. `--uninstall` removes the service and binary and keeps the data;
@@ -135,6 +137,9 @@ cleans up.
 | `STREAMLY_MAX_CONCURRENT_RUNS` | What this machine sustains at encoding speed ≥ 1.0. See `docs/load-test.md`. |
 | `STREAMLY_EGRESS_ALLOW` | Private addresses that sources or destinations may reach. Empty blocks every private range, which is right for most installs. |
 | `MAIL_*` | SMTP for email notifications. |
+| `STREAMLY_REPO` | `owner/name` of the GitHub repository releases come from (updates). |
+| `STREAMLY_GITHUB_TOKEN` | Read token for a private repository: update checks and downloads. |
+| `STREAMLY_UPDATE_DIR` | Directory the updater watches (`/var/lib/streamly/update`). |
 
 ## Monitoring
 

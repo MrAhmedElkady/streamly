@@ -47,6 +47,10 @@ type SourceOptions struct {
 	TimeoutSeconds int  `json:"timeout_seconds,omitempty"`
 	Reconnect      bool `json:"reconnect"`
 	Loop           bool `json:"loop,omitempty"` // files
+	// HTTP sources only. Many IPTV channels answer only to a given player
+	// User-Agent or Referer (#EXTVLCOPT lines in M3U playlists).
+	UserAgent string `json:"user_agent,omitempty"`
+	Referer   string `json:"referer,omitempty"`
 }
 
 type Source struct {

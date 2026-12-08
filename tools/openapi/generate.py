@@ -30,6 +30,11 @@ SUMMARIES = {
     "PUT /sources/{id}": "Update a source",
     "DELETE /sources/{id}": "Delete a source",
     "POST /sources/{id}/probe": "Probe a source with ffprobe now",
+    "GET /sources/{id}/preview/{file}": "Live 360p HLS preview of a source (index.m3u8 starts it; segments follow). Stops when idle",
+    "GET /system/update": "Running version, latest release, update progress (?refresh=1 checks GitHub now)",
+    "POST /system/update": "Install a release through the install.sh updater (owner; body {version})",
+    "POST /sources/m3u": "Read an IPTV/M3U channel playlist (URL or text) and list its channels; saves nothing",
+    "POST /sources/import": "Create sources from chosen playlist channels (up to 200); probed one at a time",
     "GET /sources/{id}/snapshot": "Current frame of a source as JPEG (studio background)",
     "GET /destination-platforms": "Supported platforms and their ingest URLs",
     "GET /destinations": "List destinations (stream keys never returned)",
@@ -106,6 +111,9 @@ SUMMARIES = {
 BODIES = {
     "POST /auth/login": "LoginInput",
     "POST /sources": "SourceInput", "PUT /sources/{id}": "SourceInput",
+    "GET /system/update": "Running version, latest release, update progress (?refresh=1 checks GitHub now)",
+    "POST /system/update": "Install a release through the install.sh updater (owner; body {version})",
+    "POST /sources/m3u": "M3UInput", "POST /sources/import": "ChannelImport",
     "POST /destinations": "DestinationInput", "PUT /destinations/{id}": "DestinationInput",
     "POST /broadcasts": "BroadcastInput", "PUT /broadcasts/{id}": "BroadcastInput",
     "POST /schedules": "ScheduleInput", "PUT /schedules/{id}": "ScheduleInput",
@@ -141,7 +149,14 @@ COMPONENTS = {
             "url": {"type": "string", "description": "hls/rtmp/srt. Checked against the egress policy (no private addresses unless allowed)."},
             "file_path": {"type": "string", "description": "file: absolute path on the server"},
             "asset_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "description": "playlist: videos in play order"},
-            "options": {"type": "object", "properties": {"timeout_seconds": {"type": "integer"}, "reconnect": {"type": "boolean"}, "loop": {"type": "boolean"}}}}},
+            "options": {"type": "object", "properties": {"timeout_seconds": {"type": "integer"}, "reconnect": {"type": "boolean"}, "loop": {"type": "boolean"},
+                "user_agent": {"type": "string", "maxLength": 512, "description": "hls (any http/https input): User-Agent header"},
+                "referer": {"type": "string", "maxLength": 2048, "description": "hls: Referer header (http/https URL)"}}}}},
+        "M3UInput": {"type": "object", "description": "One of url (fetched by the server, max 16 MB, egress policy applies) or content (max 3 MB).", "properties": {
+            "url": {"type": "string"}, "content": {"type": "string"}}},
+        "ChannelImport": {"type": "object", "required": ["channels"], "properties": {
+            "channels": {"type": "array", "maxItems": 200, "items": {"type": "object", "required": ["name", "url"], "properties": {
+                "name": {"type": "string"}, "url": {"type": "string"}, "user_agent": {"type": "string"}, "referer": {"type": "string"}}}}}},
         "DestinationInput": {"type": "object", "required": ["name", "platform", "rtmp_url"], "properties": {
             "name": {"type": "string"},
             "platform": {"type": "string", "description": "See GET /destination-platforms"},

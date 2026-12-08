@@ -49,6 +49,8 @@ type ProbeOptions struct {
 	// ProtocolWhitelist restricts what ffprobe may open, e.g. "file" or
 	// "http,https,tcp,tls,crypto,hls,httpproxy".
 	ProtocolWhitelist string
+	// HTTP inputs: headers some servers require.
+	UserAgent, Referer string
 }
 
 // Probe runs ffprobe against a URL or file path.
@@ -63,6 +65,7 @@ func Probe(ctx context.Context, r Runner, ffprobePath, input string, opt ProbeOp
 	if opt.ProtocolWhitelist != "" {
 		args = append(args, "-protocol_whitelist", opt.ProtocolWhitelist)
 	}
+	args = append(args, HTTPHeaderArgs(opt.UserAgent, opt.Referer)...)
 	args = append(args, "-rw_timeout", strconv.FormatInt(opt.Timeout.Microseconds(), 10), "-i", input)
 
 	out, stderr, err := r.Run(cctx, opt.Env, ffprobePath, args...)

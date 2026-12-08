@@ -17,7 +17,7 @@ import { useSaveSource } from './api'
 import { sourceSchema, type SourceFormValues } from './schemas'
 
 const TYPES = [
-  { value: 'hls', label: 'HLS', hint: 'An .m3u8 playlist over HTTP(S).', placeholder: 'https://example.com/live/playlist.m3u8' },
+  { value: 'hls', label: 'HLS / HTTP', hint: 'An .m3u8 playlist, or an HTTP stream such as an IPTV channel.', placeholder: 'https://example.com/live/playlist.m3u8' },
   { value: 'rtmp', label: 'RTMP', hint: 'Pull from an RTMP server.', placeholder: 'rtmp://example.com/live/stream' },
   { value: 'srt', label: 'SRT', hint: 'Pull from an SRT listener.', placeholder: 'srt://example.com:9000' },
   { value: 'file', label: 'File', hint: 'A video file in the media folder.', placeholder: 'videos/intro.mp4' },
@@ -34,6 +34,8 @@ function defaults(source?: Source): SourceFormValues {
     timeout_seconds: source?.options.timeout_seconds ?? 15,
     reconnect: source?.options.reconnect ?? true,
     loop: source?.options.loop ?? false,
+    user_agent: source?.options.user_agent ?? '',
+    referer: source?.options.referer ?? '',
   }
 }
 
@@ -120,6 +122,26 @@ export function SourceDialog({ open, onOpenChange, source }: { open: boolean; on
               {source?.url && <p className="truncate text-xs text-muted-foreground">Current: {source.url}</p>}
               <FieldError message={errors.url?.message} />
             </div>
+          )}
+
+          {type === 'hls' && (
+            <details className="group rounded-md border border-border px-3 py-2" open={!!(source?.options.user_agent || source?.options.referer)}>
+              <summary className="cursor-pointer text-sm font-medium text-muted-foreground select-none group-open:text-foreground">
+                HTTP headers <span className="font-normal">(optional, for IPTV servers that require them)</span>
+              </summary>
+              <div className="mt-3 space-y-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="source-ua">User-Agent</Label>
+                  <Input id="source-ua" placeholder="VLC/3.0.20 LibVLC/3.0.20" autoComplete="off" spellCheck={false} aria-invalid={!!errors.user_agent} {...form.register('user_agent')} />
+                  <FieldError message={errors.user_agent?.message} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="source-referer">Referer</Label>
+                  <Input id="source-referer" placeholder="https://example.com/" autoComplete="off" spellCheck={false} aria-invalid={!!errors.referer} {...form.register('referer')} />
+                  <FieldError message={errors.referer?.message} />
+                </div>
+              </div>
+            </details>
           )}
 
           <div className="grid grid-cols-2 gap-4">

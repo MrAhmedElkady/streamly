@@ -1,5 +1,6 @@
 import { Clapperboard, Clock, CalendarDays, Frame, Image, ImagePlus, Megaphone, PanelBottom, Rows3, ScrollText, Shapes, Square, Stamp, Timer, Type } from 'lucide-react'
 import type { ElementType, OverlayElement, TextStyle } from './types'
+import { uuid } from '@/lib/browser'
 
 export const ELEMENT_LABELS: Record<ElementType, { label: string; icon: typeof Type; hint: string }> = {
   text: { label: 'Text', icon: Type, hint: 'A line or paragraph of text' },
@@ -24,7 +25,7 @@ export function textStyle(fontId: string, size: number, align: TextStyle['align'
   return { font_id: fontId, font_size: size, color: '#FFFFFF', align, valign: 'middle', line_height: 1.2, background: null, outline: null, shadow: null }
 }
 
-export const newId = () => crypto.randomUUID()
+export const newId = () => uuid()
 
 /** A new element with sensible defaults, placed relative to the canvas. */
 export function createElement(type: ElementType, canvas: { width: number; height: number }, fontId: string, z: number): OverlayElement {

@@ -5,12 +5,14 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useSession } from '@/features/auth/api'
+import { useCan, useSession } from '@/features/auth/api'
 import { BroadcastDefaultsSettings, GeneralSettings, ImportExportSettings, NotificationSettings, ServerSettings } from './sections'
+import { UpdateSettings } from './UpdateSettings'
 import { cn } from '@/lib/utils'
 import { ACCENTS, usePreferences, type Density, type ThemePreference } from '@/stores/preferences'
 
 export function SettingsPage() {
+  const canUpdate = useCan('system.update')
   return (
     <>
       <PageHeader title="Settings" description="Appearance is saved in this browser; everything else applies to the whole installation." />
@@ -23,6 +25,7 @@ export function SettingsPage() {
             <TabsTrigger value="notifications">Notifications</TabsTrigger>
             <TabsTrigger value="transfer">Import and export</TabsTrigger>
             <TabsTrigger value="server">Server</TabsTrigger>
+            {canUpdate && <TabsTrigger value="updates">Updates</TabsTrigger>}
             <TabsTrigger value="account">Account</TabsTrigger>
           </TabsList>
           <TabsContent value="appearance"><AppearanceSettings /></TabsContent>
@@ -31,6 +34,7 @@ export function SettingsPage() {
           <TabsContent value="notifications"><NotificationSettings /></TabsContent>
           <TabsContent value="transfer"><ImportExportSettings /></TabsContent>
           <TabsContent value="server"><ServerSettings /></TabsContent>
+          {canUpdate && <TabsContent value="updates"><UpdateSettings /></TabsContent>}
           <TabsContent value="account"><AccountSettings /></TabsContent>
         </Tabs>
       </Page>
