@@ -241,8 +241,8 @@ func (s *DestinationService) History(id string, limit int) ([]HistoryEntry, erro
 	var rows []HistoryEntry
 	err := facades.Orm().Query().Raw(`
 		SELECT o.run_id, r.broadcast_id, b.name AS broadcast_name, o.status, o.bytes_sent, o.reconnect_count, o.last_error,
-		       to_char(r.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS started_at,
-		       to_char(r.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS ended_at
+		       strftime('%Y-%m-%d %H:%M:%S', r.started_at) AS started_at,
+		       strftime('%Y-%m-%d %H:%M:%S', r.ended_at) AS ended_at
 		FROM broadcast_run_outputs o
 		JOIN broadcast_runs r ON r.id = o.run_id
 		JOIN broadcasts b ON b.id = r.broadcast_id

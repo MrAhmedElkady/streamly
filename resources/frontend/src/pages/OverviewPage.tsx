@@ -69,7 +69,7 @@ export function OverviewPage() {
           ].map((t) => (
             <div key={t.label} className="border-r border-b border-border px-5 py-4 md:border-b-0 [&:nth-child(2n)]:border-r-0 md:[&:nth-child(2n)]:border-r md:last:border-r-0">
               <dt className="text-xs text-muted-foreground">{t.label}</dt>
-              <dd className={cn('display tabular mt-1 text-3xl font-medium', t.tone)}>{t.value}</dd>
+              <dd className={cn('display tabular mt-1 whitespace-nowrap text-2xl font-medium sm:text-3xl', t.tone)}>{t.value}</dd>
             </div>
           ))}
         </dl>

@@ -23,6 +23,7 @@ import (
 	"streamly/internal/ffmpeg"
 	"streamly/internal/overlay"
 	"streamly/internal/process"
+	"streamly/internal/sqlitedb"
 )
 
 // BroadcastInput is the create/update payload.
@@ -380,7 +381,7 @@ func (s *BroadcastService) start(id, trigger, userID string, attempt int) (*mode
 		s.cancelRecovery(id)
 	}
 	var target string
-	_ = facades.Orm().Query().Raw(`SELECT COALESCE(server_id::text, '') FROM broadcasts WHERE id = ?`, id).Scan(&target)
+	_ = facades.Orm().Query().Raw(`SELECT COALESCE(server_id, '') FROM broadcasts WHERE id = ?`, id).Scan(&target)
 	runner, rerr := RunnerFor(target)
 	if rerr != nil {
 		return nil, &ConflictError{Message: "The server assigned to this broadcast isn't connected. Start its agent or pick another server."}
@@ -440,13 +441,11 @@ func (s *BroadcastService) start(id, trigger, userID string, attempt int) (*mode
 		}
 		if serverID != "" {
 			run.ServerID = &serverID
-			// Concurrency limit, race-free: concurrent starts for one server
-			// queue on its row lock and count each other's committed runs.
+			// Concurrency limit, race-free: write transactions take SQLite's
+			// write lock at BEGIN (_txlock=immediate), so concurrent starts
+			// run one after another and count each other's committed runs.
 			// (Checking the engine alone let 5 simultaneous starts past a
 			// limit of 3 in the Phase 7 load test.)
-			if _, err := tx.Exec(`SELECT 1 FROM streaming_servers WHERE id = ? FOR UPDATE`, serverID); err != nil {
-				return err
-			}
 			var active int64
 			if err := tx.Raw(`SELECT count(*) FROM broadcast_runs WHERE server_id = ? AND status IN ('starting','live','reconnecting','stopping')`, serverID).Scan(&active); err != nil {
 				return err
@@ -456,7 +455,7 @@ func (s *BroadcastService) start(id, trigger, userID string, attempt int) (*mode
 			}
 		}
 		if err := tx.Create(run); err != nil {
-			if strings.Contains(err.Error(), "broadcast_runs_one_active") {
+			if sqlitedb.IsUnique(err, "broadcast_runs.broadcast_id") {
 				return &ConflictError{Message: "This broadcast is already running."}
 			}
 			return err
@@ -485,7 +484,7 @@ func (s *BroadcastService) start(id, trigger, userID string, attempt int) (*mode
 		var identity process.Identity
 		identity, err = runner.Start(spec)
 		if err == nil {
-			_, _ = facades.Orm().Query().Exec(`UPDATE broadcast_runs SET process_identity = ?::jsonb, updated_at = now() WHERE id = ?`,
+			_, _ = facades.Orm().Query().Exec(`UPDATE broadcast_runs SET process_identity = ?, updated_at = now() WHERE id = ?`,
 				fmt.Sprintf(`{"pid":%d,"start_ticks":%d,"boot_id":%q,"run_id":%q}`, identity.PID, identity.StartTicks, identity.BootID, identity.RunID), run.ID)
 			if userID != "" {
 				s.audit.Record(nil, AuditEntry{ActorID: userID, Action: "broadcast.started", SubjectType: "broadcast", SubjectID: id,
@@ -741,7 +740,7 @@ func (s *BroadcastService) sweepOverlayDirs() {
 		return
 	}
 	var active []string
-	_ = facades.Orm().Query().Raw(`SELECT id::text FROM broadcast_runs WHERE ended_at IS NULL`).Scan(&active)
+	_ = facades.Orm().Query().Raw(`SELECT id FROM broadcast_runs WHERE ended_at IS NULL`).Scan(&active)
 	keep := make(map[string]bool, len(active))
 	for _, id := range active {
 		keep[id] = true
@@ -1315,7 +1314,7 @@ func (s *BroadcastService) Reconcile(startup bool) {
 	var lost []models.BroadcastRun
 	_ = facades.Orm().Query().Raw(`SELECT r.* FROM broadcast_runs r JOIN streaming_servers s ON s.id = r.server_id
 		WHERE s.kind = 'remote' AND r.status IN ('starting','live','reconnecting','stopping')
-		AND (s.last_heartbeat_at IS NULL OR s.last_heartbeat_at < now() - interval '2 minutes')`).Scan(&lost)
+		AND (s.last_heartbeat_at IS NULL OR s.last_heartbeat_at < ago(120))`).Scan(&lost)
 	for _, run := range lost {
 		if Nodes().Connected(deref(run.ServerID)) {
 			continue

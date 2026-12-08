@@ -41,11 +41,11 @@ export function DestinationsPage() {
           </EmptyState>
         ) : (
           <div className="overflow-x-auto rounded-lg border border-border bg-surface">
-            <table className="w-full min-w-[32rem] text-[0.8125rem]">
+            <table className="w-full text-[0.8125rem] sm:min-w-[32rem]">
               <thead>
                 <tr className="border-b border-border text-left text-xs text-muted-foreground">
                   <th className="px-4 py-2.5 font-medium">Name</th>
-                  <th className="px-4 py-2.5 font-medium">Platform</th>
+                  <th className="hidden px-4 py-2.5 font-medium sm:table-cell">Platform</th>
                   <th className="hidden px-4 py-2.5 font-medium lg:table-cell">Server</th>
                   <th className="px-4 py-2.5 font-medium">Status</th>
                   <th className="hidden px-4 py-2.5 font-medium md:table-cell">Stream key</th>
@@ -81,8 +81,8 @@ function DestinationRow({ d, canManage, onEdit, onHistory }: { d: Destination; c
   }
   return (
     <tr className="h-[var(--row-h)] border-b border-border last:border-b-0 hover:bg-accent/40">
-      <td className="px-4 font-medium">{d.name}</td>
-      <td className="px-4 text-muted-foreground">{platformLabel(d.platform)}</td>
+      <td className="max-w-[10rem] truncate px-4 font-medium sm:max-w-none">{d.name}</td>
+      <td className="hidden px-4 text-muted-foreground sm:table-cell">{platformLabel(d.platform)}</td>
       <td className="hidden max-w-72 truncate px-4 text-muted-foreground lg:table-cell">{d.rtmp_url}</td>
       <td className="px-4"><HealthBadge status={d.health_status} checking={test.isPending} /></td>
       <td className="hidden px-4 md:table-cell">

@@ -1,0 +1,145 @@
+# CI: every push and pull request runs the tests. Every push to main also
+# builds the single binary and deploys it to your server with install.sh
+# (the same script as a manual install: it upgrades in place, backs up the
+# database first, and rolls back if the new version does not come up healthy).
+#
+# Deploy secrets (Settings → Secrets and variables → Actions):
+#   DEPLOY_HOST     server address, e.g. 203.0.113.10
+#   DEPLOY_USER     SSH user: root, or a user with passwordless sudo
+#   DEPLOY_SSH_KEY  private key for that user (public half in ~/.ssh/authorized_keys)
+#   DEPLOY_PORT     optional, SSH port (default 22)
+# Without DEPLOY_HOST the deploy job is skipped.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: resources/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: resources/frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: resources/frontend/dist
+          retention-days: 1
+
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Prepare database
+        run: |
+          cp .env.example .env
+          go run . artisan key:generate
+          sed -i "s/^DB_KEY=.*/DB_KEY=$(openssl rand -hex 32)/" .env
+          go run . artisan migrate
+          go run . artisan db:seed --force --seeder RolesAndPermissionsSeeder
+          go run . artisan db:seed --force --seeder EncodingProfilesSeeder
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Lint install.sh
+        run: shellcheck -S warning install.sh
+
+  build:
+    name: Build binary
+    needs: [frontend, backend]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: resources/frontend/dist
+      - name: Build
+        run: |
+          version="main-${GITHUB_SHA::7}"
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+            -ldflags "-s -w -X streamly/internal/buildinfo.Version=$version" -o dist/streamly .
+          cp install.sh LICENSE dist/
+          tar -C dist -czf streamly-linux-amd64.tar.gz streamly install.sh LICENSE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: streamly-linux-amd64
+          path: |
+            streamly-linux-amd64.tar.gz
+            install.sh
+          retention-days: 7
+
+  deploy:
+    name: Deploy to server
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+    steps:
+      - name: Check deploy secrets
+        id: check
+        run: |
+          if [ -z "$DEPLOY_HOST" ]; then
+            echo "::notice::DEPLOY_HOST is not set; skipping deploy."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.check.outputs.skip != 'true'
+        with:
+          name: streamly-linux-amd64
+      - name: Set up SSH
+        if: steps.check.outputs.skip != 'true'
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SSH_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          SSH_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "$SSH_PORT" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+          printf 'Host deploy\n  HostName %s\n  Port %s\n  User %s\n  IdentityFile ~/.ssh/id_deploy\n  IdentitiesOnly yes\n' \
+            "$DEPLOY_HOST" "$SSH_PORT" "$SSH_USER" > ~/.ssh/config
+      - name: Install or upgrade
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          ssh deploy 'rm -rf /tmp/streamly-deploy && mkdir -p /tmp/streamly-deploy'
+          scp streamly-linux-amd64.tar.gz install.sh deploy:/tmp/streamly-deploy/
+          # install.sh elevates with sudo when the user is not root. It installs
+          # on the first deploy and upgrades (with backup and rollback) after.
+          ssh deploy 'bash /tmp/streamly-deploy/install.sh --archive /tmp/streamly-deploy/streamly-linux-amd64.tar.gz --yes; rc=$?; rm -rf /tmp/streamly-deploy; exit $rc'

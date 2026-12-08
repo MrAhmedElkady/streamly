@@ -3,116 +3,299 @@
 A live-streaming control room: manage FFmpeg broadcasts, sources, destinations
 (Telegram, YouTube, any RTMP), overlays and streaming servers from one web panel.
 
-Backend: Go + [Goravel](https://www.goravel.dev) v1.18 · PostgreSQL · Redis.
-Frontend: React + TypeScript + Vite + Tailwind + shadcn/ui in `resources/frontend`.
+**One file runs everything.** The `streamly` binary contains the web panel, the
+API and the streaming engine. Data lives in a single SQLite file encrypted at
+rest. There is no PostgreSQL, Redis or Node to install; the only runtime
+dependency is FFmpeg, and the installer sets that up for you.
 
-- Architecture: [docs/architecture.md](docs/architecture.md)
-- Database schema: [docs/database-schema.md](docs/database-schema.md)
-- Roadmap: [docs/implementation-plan.md](docs/implementation-plan.md)
-- API: [docs/api/openapi.yaml](docs/api/openapi.yaml)
+Backend: Go + [Goravel](https://www.goravel.dev) v1.18 · SQLite (encrypted with Adiantum, pure Go).
+Frontend: React + TypeScript + Vite + Tailwind + shadcn/ui, embedded in the binary.
 
-## Installation
+- [Deployment guide](docs/deployment.md): every option in detail
+- [Architecture](docs/architecture.md) · [Database schema](docs/database-schema.md) · [API](docs/api/openapi.yaml) · [Runbooks](docs/runbooks.md)
 
-### 1. Local development
+## Contents
 
-Requirements: Go 1.26+, Node 24+ with pnpm, Docker (for Postgres and Redis), FFmpeg.
+- [Requirements](#requirements)
+- [Install as root](#install-as-root)
+- [Install with sudo](#install-with-sudo)
+- [Install with Docker](#install-with-docker)
+- [Installer options](#installer-options)
+- [After installing](#after-installing)
+- [Upgrade, roll back, uninstall](#upgrade-roll-back-uninstall)
+- [Back up](#back-up)
+- [Automatic deploys from GitHub](#automatic-deploys-from-github)
+- [Releases](#releases)
+- [Development](#development)
 
-```bash
-git clone https://github.com/MrAhmedElkady/streamly.git && cd streamly
-cp .env.example .env            # then set DEV_OWNER_EMAIL / DEV_OWNER_PASSWORD
-./artisan key:generate
-docker compose up -d            # Postgres on 127.0.0.1:5433, Redis on 127.0.0.1:6380
-./artisan migrate
-./artisan db:seed               # roles, permissions, and the dev owner (APP_ENV=local only)
-go run .                        # API on http://127.0.0.1:3000 (or `air` for reload)
-pnpm --dir resources/frontend install
-pnpm --dir resources/frontend dev   # app on http://localhost:5173, proxies /api to :3000
-```
+## Requirements
 
-Create a real owner (any environment):
+| | |
+|---|---|
+| OS | Linux with systemd: Debian 11+, Ubuntu 20.04+, Fedora, RHEL/Rocky/Alma 8+, Arch, openSUSE. Or any OS with Docker. |
+| CPU | amd64 or arm64 |
+| Memory | 1 GB minimum. Each re-encoding broadcast uses 150–400 MB. |
+| Disk | 2 GB free, plus space for your media |
+| FFmpeg | 6 or newer with libx264, librsvg, libfreetype, libharfbuzz, libfribidi. **Installed automatically.** |
+| Network | One TCP port for the panel (default 3000), or 80 and 443 with `--domain` |
 
-```bash
-./artisan streamly:create-owner --email you@example.com
-```
+## Install as root
 
-### 2. Production server (Docker, one-time setup)
-
-On a Linux server with Docker and the Compose plugin, with ports 80/443 open
-and a DNS record pointing your domain at it:
-
-```bash
-sudo mkdir -p /opt/streamly && sudo chown $USER /opt/streamly && cd /opt/streamly
-# Copy these four files from the repo's deploy/compose/ folder:
-#   docker-compose.yml  Caddyfile  streamly.env.example  .env.example
-cp streamly.env.example streamly.env   # APP_KEY (openssl rand -hex 16), APP_URL, DB_PASSWORD …
-cp .env.example .env                   # DB_PASSWORD (same value), STREAMLY_DOMAIN
-chmod 600 streamly.env .env
-```
-
-The image is private on GHCR, so log in once with a GitHub token that has
-`read:packages`, then start the stack:
+On the server, as `root`:
 
 ```bash
-echo <token> | docker login ghcr.io -u <github-user> --password-stdin
-docker compose up -d
-docker compose exec streamly /app/streamly artisan migrate
-docker compose exec streamly /app/streamly artisan db:seed --force --seeder RolesAndPermissionsSeeder
-docker compose exec streamly /app/streamly artisan db:seed --force --seeder EncodingProfilesSeeder
-docker compose exec -it streamly /app/streamly artisan streamly:create-owner
+curl -fsSL https://github.com/MrAhmedElkady/streamly/releases/latest/download/install.sh | bash
 ```
 
-Open `https://<your domain>`. Caddy gets the TLS certificate automatically.
-For a systemd install without Docker, see [docs/deployment.md](docs/deployment.md).
-
-### 3. Automatic deploys (GitHub Actions)
-
-[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) runs on every push to `main`:
-
-1. **Tests**: frontend typecheck, tests and build; `go vet` and Go tests against Postgres and Redis.
-2. **Image**: builds the Docker image and pushes it to `ghcr.io/mrahmedelkady/streamly`
-   (tags `latest` and `sha-<commit>`).
-3. **Deploy**: over SSH, uploads `docker-compose.yml` and `Caddyfile`, pulls the new
-   image, restarts, runs migrations and seeders, and waits until the health check passes.
-
-Pull requests run only the tests. To turn on deploys, create an SSH key for CI and
-add its public half to the server:
+With a domain and automatic HTTPS (point the domain's DNS at the server first):
 
 ```bash
-ssh-keygen -t ed25519 -N "" -f streamly-deploy -C github-actions
-ssh-copy-id -i streamly-deploy.pub <user>@<server>   # the user must be able to run docker
+curl -fsSL https://github.com/MrAhmedElkady/streamly/releases/latest/download/install.sh | bash -s -- --domain streamly.example.com --email you@example.com
 ```
 
-Then add these under **Settings → Secrets and variables → Actions**:
+## Install with sudo
+
+From a normal user with sudo rights, pipe into `sudo bash`:
+
+```bash
+curl -fsSL https://github.com/MrAhmedElkady/streamly/releases/latest/download/install.sh | sudo bash
+```
+
+Or download the script first, read it, and run it. It asks for sudo itself when it needs it:
+
+```bash
+curl -fsSLO https://github.com/MrAhmedElkady/streamly/releases/latest/download/install.sh
+less install.sh
+bash install.sh
+```
+
+### What the installer does
+
+1. **Checks the system:** OS, CPU architecture, systemd, RAM, free disk, and access to GitHub.
+2. **Checks and installs dependencies:** curl, tar, iproute2, FFmpeg, fontconfig
+   and DejaVu fonts, using apt, dnf/yum (it enables EPEL + RPM Fusion on RHEL),
+   pacman or zypper. It then checks that FFmpeg has the libraries Streamly needs
+   and warns about any that are missing.
+3. **Checks ports:** if port 3000 is taken, it says which program uses it and
+   offers the next free port. With `--domain` it checks that 80 and 443 are free.
+4. **Downloads the release** for your architecture and verifies its SHA-256 checksum.
+5. **Installs:** a `streamly` system user, `/opt/streamly/streamly` (linked as
+   `/usr/local/bin/streamly`), `/etc/streamly/streamly.env` with freshly
+   generated `APP_KEY` and `DB_KEY`, and the encrypted database in `/var/lib/streamly`.
+6. **Creates the admin account** with a random password, saved to
+   `/etc/streamly/credentials.txt` (readable by root only).
+7. **Creates and starts the `streamly` systemd service** (hardened: runs as its
+   own user, read-only system, private /tmp). It opens the port in ufw or
+   firewalld if one is active, and waits until the health check passes.
+8. With `--domain`: installs Caddy and configures HTTPS for the domain.
+
+At the end it prints the URL, the admin email and the password.
+
+## Install with Docker
+
+No installer needed: the image contains Streamly and FFmpeg.
+
+```bash
+docker run -d --name streamly --restart unless-stopped \
+  -p 3000:3000 \
+  -v streamly:/app/storage \
+  -e STREAMLY_ADMIN_EMAIL=you@example.com \
+  -e APP_URL=http://SERVER_IP:3000 \
+  ghcr.io/mrahmedelkady/streamly:latest
+
+docker logs streamly | grep "admin"      # the first admin password, printed once
+```
+
+On first start the container generates `APP_KEY` and `DB_KEY` into
+`/app/storage/.keys`, creates the database, and creates the admin account. Everything
+persistent is in the `streamly` volume. To use your own keys, set `APP_KEY`
+(32 characters) and `DB_KEY` (64 hex characters) in the environment.
+
+Run Streamly commands through the entrypoint, which loads the keys:
+
+```bash
+docker exec -it streamly /app/entrypoint.sh artisan streamly:create-owner
+```
+
+With Docker Compose (the repository's `docker-compose.yml`):
+
+```bash
+docker compose up -d                                  # http://SERVER:3000
+STREAMLY_DOMAIN=streamly.example.com APP_URL=https://streamly.example.com SESSION_SECURE=true \
+  docker compose --profile https up -d               # adds Caddy with automatic HTTPS
+```
+
+> The image is published to GitHub Container Registry. While the repository is
+> private, log in first: `echo <token> | docker login ghcr.io -u <github-user> --password-stdin`
+> (a token with `read:packages`).
+
+## Installer options
+
+```text
+--domain NAME        Serve on https://NAME through Caddy (automatic TLS)
+--port N             Port Streamly listens on (default 3000, or the next free one)
+--email ADDRESS      Admin account email
+--version vX.Y.Z     Release to install (default: latest)
+--archive FILE       Install from a downloaded streamly-linux-<arch>.tar.gz (offline / CI)
+--upgrade            Upgrade an existing install (also chosen automatically)
+--uninstall          Remove the service and binary; keeps data and config
+--purge              With --uninstall: also delete the data and configuration
+--skip-deps          Do not install packages, only check them
+-y, --yes            No questions; use defaults
+-v, --verbose        Show every command's output
+```
+
+### Private repository
+
+While the repository is private, its release files need a GitHub token with
+read access (a fine-grained token with **Contents: Read-only** on this repository).
+Either let the installer download with the token:
+
+```bash
+gh release download --repo MrAhmedElkady/streamly --pattern install.sh   # or download it from the release page
+sudo STREAMLY_GITHUB_TOKEN=github_pat_xxx bash install.sh
+```
+
+or download `install.sh` and `streamly-linux-amd64.tar.gz` from the release page,
+copy both to the server, and install offline:
+
+```bash
+sudo bash install.sh --archive streamly-linux-amd64.tar.gz
+```
+
+## After installing
+
+```bash
+systemctl status streamly          # service state
+journalctl -u streamly -f          # live logs
+sudo cat /etc/streamly/credentials.txt
+streamly version
+```
+
+Change the admin password after the first login, then delete
+`/etc/streamly/credentials.txt`. Settings are in `/etc/streamly/streamly.env`;
+run `systemctl restart streamly` after editing it. See the
+[deployment guide](docs/deployment.md#settings) for every setting.
+
+Create another owner from the command line:
+
+```bash
+sudo -u streamly bash -c 'set -a; . /etc/streamly/streamly.env; cd /var/lib/streamly; streamly artisan streamly:create-owner'
+```
+
+## Upgrade, roll back, uninstall
+
+```bash
+sudo bash /opt/streamly/install.sh --upgrade                  # latest release
+sudo bash /opt/streamly/install.sh --upgrade --version v1.2.0 # a specific one
+```
+
+An upgrade stops the service, **backs up the database** to
+`/var/lib/streamly/backups/` (it keeps the last five), installs the new binary,
+migrates and restarts. If the new version does not become healthy, the
+installer **restores the previous binary and database automatically**.
+
+```bash
+sudo bash /opt/streamly/install.sh --uninstall           # keeps data and config
+sudo bash /opt/streamly/install.sh --uninstall --purge   # deletes everything
+```
+
+Docker: `docker pull ghcr.io/mrahmedelkady/streamly:latest && docker rm -f streamly`, then
+run the same `docker run` again. The volume keeps the data, and migrations run on start.
+
+## Back up
+
+Three things matter. Back them up to another machine:
+
+| What | Where (install) | Where (Docker) |
+|---|---|---|
+| Keys: `APP_KEY`, `DB_KEY` | `/etc/streamly/streamly.env` | `/app/storage/.keys` in the volume |
+| Database (encrypted) | `/var/lib/streamly/streamly.db` | `/app/storage/streamly.db` |
+| Media, fonts, overlays | `/var/lib/streamly/storage/` | `/app/storage/app/` |
+
+**Keep the keys apart from the database copies.** Without `DB_KEY` the database
+cannot be opened, and without `APP_KEY` the stream keys inside it cannot be
+decrypted.
+
+A consistent, encrypted copy of the database, while Streamly keeps running:
+
+```bash
+sudo -u streamly bash -c 'set -a; . /etc/streamly/streamly.env; cd /var/lib/streamly; streamly artisan streamly:backup --output /var/lib/streamly/backups/manual.db'
+docker exec streamly /app/entrypoint.sh artisan streamly:backup --output /app/storage/backups/manual.db   # Docker
+```
+
+[`deploy/backup/streamly-backup.sh`](deploy/backup/streamly-backup.sh) backs up the
+database and media on a schedule (cron), and `streamly-restore.sh` restores them.
+
+## Automatic deploys from GitHub
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) tests every push and pull
+request. Every push to `main` also builds the binary and deploys it with
+`install.sh`: the first deploy installs, later ones upgrade with backup and
+rollback. To turn deploys on, add these repository secrets
+(**Settings → Secrets and variables → Actions**):
 
 | Secret | Value |
 |---|---|
 | `DEPLOY_HOST` | Server address |
-| `DEPLOY_USER` | SSH user (in the `docker` group) |
-| `DEPLOY_SSH_KEY` | Contents of the private key `streamly-deploy` |
+| `DEPLOY_USER` | `root`, or a user with passwordless sudo |
+| `DEPLOY_SSH_KEY` | A private key whose public half is in that user's `~/.ssh/authorized_keys` |
 | `DEPLOY_PORT` | Optional, default `22` |
-| `DEPLOY_PATH` | Optional, default `/opt/streamly` |
-
-Without `DEPLOY_HOST` the deploy step is skipped. To redeploy without a new commit, use
-**Actions → CI / Deploy → Run workflow**. To roll back, set
-`STREAMLY_IMAGE=ghcr.io/mrahmedelkady/streamly:sha-<older commit>` in `/opt/streamly/.env`
-and run `docker compose up -d`.
-
-## Tests
 
 ```bash
-go test ./app/... ./tests/...       # feature tests need `docker compose up -d`
+ssh-keygen -t ed25519 -N "" -f streamly-deploy -C github-actions
+ssh-copy-id -i streamly-deploy.pub root@SERVER       # then paste streamly-deploy into DEPLOY_SSH_KEY
+```
+
+Without `DEPLOY_HOST` the deploy step is skipped.
+
+## Releases
+
+Push a version tag; [`.github/workflows/release.yml`](.github/workflows/release.yml)
+tests, builds and publishes:
+
+```bash
+git tag v1.0.0 && git push origin v1.0.0
+```
+
+| Asset | Contents |
+|---|---|
+| `streamly-linux-amd64.tar.gz`, `streamly-linux-arm64.tar.gz` | the `streamly` binary + `install.sh` |
+| `streamly-agent-linux-{amd64,arm64}.tar.gz` | the agent for remote streaming servers |
+| `install.sh`, `checksums.txt` | installer and SHA-256 sums |
+| `ghcr.io/mrahmedelkady/streamly:1.0.0`, `:1.0`, `:latest` | Docker image (amd64 + arm64) |
+
+## Development
+
+Requirements: Go 1.26+, Node 24+ with pnpm, FFmpeg. No database server: the dev
+database is `storage/streamly.db`.
+
+```bash
+cp .env.example .env              # set DEV_OWNER_EMAIL / DEV_OWNER_PASSWORD
+./artisan key:generate
+sed -i "s/^DB_KEY=.*/DB_KEY=$(openssl rand -hex 32)/" .env   # optional in development
+./artisan migrate
+./artisan db:seed                 # roles, permissions, encoding profiles, the dev owner
+go run .                          # API on http://127.0.0.1:3000 (or `air` for reload)
+pnpm --dir resources/frontend install
+pnpm --dir resources/frontend dev # http://localhost:5173, proxies /api to :3000
+```
+
+Tests:
+
+```bash
+go test ./...                         # uses the dev database; run migrate + db:seed first
 pnpm --dir resources/frontend test
 pnpm --dir resources/frontend typecheck
+shellcheck install.sh
 ```
 
-## Production build
+Build the single binary yourself:
 
 ```bash
-pnpm --dir resources/frontend build   # output is embedded into the binary
-go build -o streamly .
+pnpm --dir resources/frontend build   # embedded into the binary
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X streamly/internal/buildinfo.Version=dev" -o streamly .
 ```
-
-or `docker build -t streamly .` (FFmpeg included; configure with environment variables).
 
 ## License
 

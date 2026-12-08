@@ -15,7 +15,7 @@ func NewAuthzService() *AuthzService {
 }
 
 // Permissions returns the permission keys granted to a user through roles,
-// cached in Redis. Call Forget after changing a user's roles.
+// cached in memory. Call Forget after changing a user's roles.
 func (s *AuthzService) Permissions(userID string) ([]string, error) {
 	var keys []string
 	if cached, ok := facades.Cache().Get(s.cacheKey(userID)).([]any); ok {

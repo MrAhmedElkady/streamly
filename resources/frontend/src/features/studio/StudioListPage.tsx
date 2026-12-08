@@ -97,8 +97,8 @@ export function StudioListPage() {
               <Input id="ov-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Evening show" />
             </div>
             <div className="space-y-1.5">
-              <Label>Canvas</Label>
-              <div className="grid gap-1.5">
+              <Label id="studio-canvas-label">Canvas</Label>
+              <div role="radiogroup" aria-labelledby="studio-canvas-label" className="grid gap-1.5">
                 {SIZES.map((s, i) => (
                   <label key={s.label} className="flex items-center gap-2 text-sm">
                     <input type="radio" name="size" checked={size === i} onChange={() => setSize(i)} className="accent-[var(--accent-color)]" />

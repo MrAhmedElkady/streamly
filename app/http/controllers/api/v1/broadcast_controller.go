@@ -129,7 +129,7 @@ func (c *BroadcastController) Index(ctx http.Context) http.Response {
 		q = q.Where("status", status)
 	}
 	if search := ctx.Request().Query("search"); search != "" {
-		q = q.Where("name ILIKE ?", "%"+search+"%")
+		q = q.Where("name LIKE ?", "%"+search+"%")
 	}
 	if err := q.Limit(500).Find(&list); err != nil {
 		return fail(ctx, err)
@@ -282,7 +282,7 @@ func (c *BroadcastController) Statistics(ctx http.Context) http.Response {
 		DroppedFrames int64   `json:"dropped_frames"`
 	}
 	var rows []row
-	err := facades.Orm().Query().Raw(`SELECT to_char(bucket AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS bucket, fps, bitrate_kbps, speed, dropped_frames
+	err := facades.Orm().Query().Raw(`SELECT strftime('%Y-%m-%dT%H:%M:%SZ', bucket) AS bucket, fps, bitrate_kbps, speed, dropped_frames
 		FROM (SELECT * FROM broadcast_statistics WHERE run_id = ? ORDER BY bucket DESC LIMIT ?) s ORDER BY bucket`, runID, limit).Scan(&rows)
 	if err != nil {
 		return fail(ctx, err)

@@ -20,7 +20,7 @@ func (c *SourceController) Index(ctx http.Context) http.Response {
 	var sources []models.Source
 	q := facades.Orm().Query().Order("created_at desc")
 	if search := ctx.Request().Query("search"); search != "" {
-		q = q.Where("name ILIKE ?", "%"+search+"%")
+		q = q.Where("name LIKE ?", "%"+search+"%")
 	}
 	if typ := ctx.Request().Query("type"); typ != "" {
 		q = q.Where("type", typ)

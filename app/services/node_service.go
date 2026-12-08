@@ -40,7 +40,7 @@ func EnsureLocalServer(ctx context.Context) (*models.StreamingServer, error) {
 	err := facades.Orm().Query().Raw(`
 		INSERT INTO streaming_servers (id, name, kind, hostname, os, arch, go_version, ffmpeg_version, cpu_model, cpu_cores,
 		                               ram_total_bytes, capabilities, status, max_concurrent_runs, last_heartbeat_at)
-		VALUES (?, ?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, 'online', ?, now())
+		VALUES (?, ?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', ?, now())
 		ON CONFLICT (kind) WHERE kind = 'local' AND deleted_at IS NULL DO UPDATE SET
 		  name = EXCLUDED.name, hostname = EXCLUDED.hostname, os = EXCLUDED.os, arch = EXCLUDED.arch,
 		  go_version = EXCLUDED.go_version, ffmpeg_version = EXCLUDED.ffmpeg_version, cpu_model = EXCLUDED.cpu_model,
@@ -89,7 +89,7 @@ func RecordHeartbeat(serverID string, m monitoring.Metrics, activeRuns int) {
 
 // PruneHeartbeats keeps 7 days of samples.
 func PruneHeartbeats() {
-	_, _ = facades.Orm().Query().Exec(`DELETE FROM server_heartbeats WHERE recorded_at < now() - interval '7 days'`)
+	_, _ = facades.Orm().Query().Exec(`DELETE FROM server_heartbeats WHERE recorded_at < ago(7 * 86400)`)
 }
 
 func MarkLocalServerOffline() {

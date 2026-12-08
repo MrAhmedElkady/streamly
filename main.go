@@ -8,11 +8,17 @@ import (
 
 	"streamly/bootstrap"
 	"streamly/internal/agent"
+	"streamly/internal/buildinfo"
 )
 
 func main() {
-	// `streamly agent …` runs a remote broadcast node. It needs no database
-	// or Redis, so it starts before (and instead of) the Goravel application.
+	if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version") {
+		fmt.Println("streamly", buildinfo.Version)
+		return
+	}
+
+	// `streamly agent …` runs a remote broadcast node. It needs no database,
+	// so it starts before (and instead of) the Goravel application.
 	// Goravel still checks APP_KEY in a package init before this line runs;
 	// on agent machines use the standalone cmd/streamly-agent binary instead.
 	if len(os.Args) > 1 && os.Args[1] == "agent" {

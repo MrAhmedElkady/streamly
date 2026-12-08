@@ -50,20 +50,29 @@ object in `/api/health/ready` says which part is failing:
 
 ## StreamlyDependencyDown
 
-**Means:** PostgreSQL (`database`) or Redis (`cache`) is unreachable.
+**Means:** the database file cannot be used (`database`), or the in-process
+cache failed (`cache`). The database is a local SQLite file, so this is almost
+always the disk or the file itself: the disk is full, the file or
+`/var/lib/streamly` has the wrong owner or permissions, the filesystem became
+read-only, or `DB_KEY` was changed (the file then reads as garbage).
 
-**Effect while it lasts:**
-- *PostgreSQL down:* running FFmpeg processes keep streaming, because they
-  don't depend on the database. The API fails, nothing new starts, and
-  progress and status can't be saved. When the database returns, the next
-  reconcile (within 30 s) brings the database back in line with what is
-  actually running.
-- *Redis down:* sign-ins and sessions fail, since sessions live in Redis.
-  Realtime updates between instances stop. Running streams are not affected.
+**Effect while it lasts:** running FFmpeg processes keep streaming, because
+they don't depend on the database. The API answers 503 (sessions live in the
+database too), nothing new starts, and progress and status can't be saved.
+When the database is usable again, the next reconcile (within 30 s) brings it
+back in line with what is actually running.
 
-**Do:** restore the dependency first (`docker compose ps` / `systemctl status
-postgresql redis`). Streamly reconnects by itself; no restart is needed. Check
-afterwards with `/api/health/ready`.
+**Do:**
+- `df -h /var/lib/streamly`: free space if it is full (old media, run logs in
+  `storage/logs/runs`, old backups in `backups/`).
+- `ls -l /var/lib/streamly`: the `streamly.db*` files must belong to `streamly`.
+- `journalctl -u streamly -n 100`: `file is not a database` means the key does not
+  match the file. Restore `DB_KEY` from your backup; never generate a new one
+  for an existing database.
+- `dmesg | tail`: I/O errors or a read-only remount point at the disk.
+
+Streamly recovers by itself once the file is usable; no restart is needed.
+Check afterwards with `/api/health/ready`.
 
 ## StreamlyJobStalled
 
@@ -72,16 +81,13 @@ loops are `reconcile` (adopt and clean up processes), `heartbeat` (server
 metrics), `schedules` (scheduled starts and stops) and `offline_check`.
 
 **Confirm:** compare `streamly_job_last_duration_seconds{job="…"}` with
-`streamly_job_runs_total`. If runs are not increasing, the loop is blocked,
-usually on a database query that is waiting for a lock:
+`streamly_job_runs_total`. If runs are not increasing, the loop is blocked.
+SQLite allows one writer at a time; a writer waits up to 10 s
+(`busy_timeout`) and then fails with `database is locked`, so look for that
+in `journalctl -u streamly`. A slow disk (check `iostat -x 1`) is the usual
+cause.
 
-```sql
-SELECT pid, now() - query_start AS waiting, state, query
-FROM pg_stat_activity WHERE datname = 'streamly' AND state <> 'idle' ORDER BY waiting DESC;
-```
-
-**Do:** end the blocking query (`SELECT pg_cancel_backend(<pid>)`). If nothing
-is blocked in the database, restart Streamly (live broadcasts restart with a
+**Do:** if the disk is the problem, fix it first. Otherwise restart Streamly (live broadcasts restart with a
 short gap; see *Restarting*). A missed `schedules` tick is caught up within 10
 minutes. Starts later than that are skipped and recorded on the schedule.
 

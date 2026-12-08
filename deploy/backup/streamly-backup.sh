@@ -1,34 +1,39 @@
 #!/bin/sh
-# Back up Streamly: the PostgreSQL database (custom format) and the storage
-# directory (media library, fonts, overlay renders). Keeps KEEP_DAYS of backups.
+# Back up Streamly while it runs: a consistent, encrypted copy of the database
+# (streamly artisan streamly:backup, i.e. VACUUM INTO) and the storage
+# directory (media library, fonts, overlays). Keeps KEEP_DAYS of backups.
 #
-#   STREAMLY_STORAGE=/var/lib/streamly/storage BACKUP_DIR=/var/backups/streamly \
-#   PGHOST=127.0.0.1 PGUSER=streamly PGDATABASE=streamly PGPASSWORD=... streamly-backup.sh
+#   sudo deploy/backup/streamly-backup.sh            # an install.sh install
+#   # cron (copy this script to the server): 15 3 * * * root /usr/local/sbin/streamly-backup.sh
 #
-# APP_KEY is NOT in the backup and must be kept separately: without it the
-# stream keys in the database cannot be decrypted.
+# The keys (APP_KEY, DB_KEY in /etc/streamly/streamly.env) are NOT in the
+# backup. Keep them separately: without DB_KEY the copy cannot be opened.
 set -eu
 
 : "${BACKUP_DIR:=/var/backups/streamly}"
-: "${STREAMLY_STORAGE:=/var/lib/streamly/storage}"
+: "${ENV_FILE:=/etc/streamly/streamly.env}"
+: "${DATA_DIR:=/var/lib/streamly}"
 : "${KEEP_DAYS:=14}"
 
 umask 077
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 dest="$BACKUP_DIR/$stamp"
 mkdir -p "$dest"
+chown streamly "$dest" 2>/dev/null || true
 
 # 1. Database: consistent snapshot without stopping Streamly.
-pg_dump --format=custom --no-owner --file="$dest/streamly.dump"
+# shellcheck disable=SC1090
+( set -a; . "$ENV_FILE"; set +a; cd "$DATA_DIR" && \
+  runuser -u streamly -- /opt/streamly/streamly artisan streamly:backup --output "$dest/streamly.db" >/dev/null )
 
 # 2. Storage, without what is large and rebuilt anyway: per-run FFmpeg logs,
 #    partial uploads, thumbnails, and the render files of running overlays.
-tar -C "$STREAMLY_STORAGE" --exclude='./logs' --exclude='./app/media/.uploads' \
+tar -C "$DATA_DIR/storage" --exclude='./logs' --exclude='./app/media/.uploads' \
     --exclude='./app/media/.thumbs' --exclude='./app/overlay-runs' --exclude='./framework' \
-    -czf "$dest/storage.tar.gz" .
+    --exclude='./backups' -czf "$dest/storage.tar.gz" .
 
 # 3. Checksums, so a restore can tell a damaged copy before using it.
-( cd "$dest" && sha256sum streamly.dump storage.tar.gz > SHA256SUMS )
+( cd "$dest" && sha256sum streamly.db storage.tar.gz > SHA256SUMS )
 
 find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -mtime +"$KEEP_DAYS" -exec rm -rf {} +
 echo "backup written to $dest"

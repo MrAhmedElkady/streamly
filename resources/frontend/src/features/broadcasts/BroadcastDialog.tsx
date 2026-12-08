@@ -212,7 +212,7 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
             <legend className="text-sm font-medium">Output</legend>
             <Controller control={form.control} name="encoding_profile_id" render={({ field }) => (
               <Select value={field.value} onValueChange={field.onChange}>
-                <SelectTrigger className="w-full"><SelectValue placeholder="Choose a profile" /></SelectTrigger>
+                <SelectTrigger aria-label="Encoding profile" className="w-full"><SelectValue placeholder="Choose a profile" /></SelectTrigger>
                 <SelectContent>
                   {profiles.data?.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
                 </SelectContent>
@@ -220,10 +220,10 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
             )} />
             <p className="text-xs text-muted-foreground">Passthrough sends the source as-is: lowest CPU, but the source must already be H.264/AAC.</p>
             <div className="space-y-1.5 pt-2">
-              <Label>When there are several destinations</Label>
+              <Label htmlFor="broadcast-output-strategy">When there are several destinations</Label>
               <Controller control={form.control} name="output_strategy" render={({ field }) => (
                 <Select value={field.value} onValueChange={field.onChange}>
-                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="broadcast-output-strategy" className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="auto">Keep each destination independent (recommended)</SelectItem>
                     <SelectItem value="tee">Single process, lowest overhead</SelectItem>
@@ -244,7 +244,7 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
               <legend className="text-sm font-medium">Runs on</legend>
               <Controller control={form.control} name="server_id" render={({ field }) => (
                 <Select value={field.value || 'local'} onValueChange={(v) => field.onChange(v === 'local' ? '' : v)}>
-                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectTrigger aria-label="Server that runs the broadcast" className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="local">This server</SelectItem>
                     {remotes.map((r) => <SelectItem key={r.id} value={r.id}>{r.name}{r.status !== 'online' ? ` (${r.status})` : ''}</SelectItem>)}
@@ -259,7 +259,7 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
             <legend className="text-sm font-medium">Overlay</legend>
             <Controller control={form.control} name="overlay_template_id" render={({ field }) => (
               <Select value={field.value || 'none'} onValueChange={(v) => field.onChange(v === 'none' ? '' : v)}>
-                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <SelectTrigger aria-label="Overlay" className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="none">No overlay</SelectItem>
                   {templates.data?.map((t) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}

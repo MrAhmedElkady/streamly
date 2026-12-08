@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"streamly/app/facades"
 	"streamly/app/platform"
 	"streamly/app/services"
 	"streamly/internal/obs"
@@ -30,22 +31,21 @@ func (r *EngineRunner) Run() error {
 	}
 	bs.Reconcile(true)
 
-	// Redis probe: the API guard turns requests away immediately while it
-	// is down, instead of letting them hang on the session store.
+	// Database probe: the API guard turns requests away immediately while
+	// the database file is unusable (disk full, permissions, wrong DB_KEY),
+	// instead of letting every request fail on the session store.
 	go func() {
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
 		for {
-			ctx, cancel := context.WithTimeout(r.ctx, time.Second)
-			err := p.Redis.Ping(ctx).Err()
-			cancel()
-			if up := err == nil; up != obs.DependencyUp("redis") {
+			_, err := facades.Orm().Query().Exec("SELECT 1")
+			if up := err == nil; up != obs.DependencyUp("database") {
 				if up {
-					p.Logger.Info("redis reachable again")
+					p.Logger.Info("database usable again")
 				} else {
-					p.Logger.Error("redis unreachable: API answers 503 until it is back", "error", err)
+					p.Logger.Error("database unusable: API answers 503 until it recovers", "error", err)
 				}
-				obs.SetDependency("redis", up)
+				obs.SetDependency("database", up)
 			}
 			select {
 			case <-t.C:

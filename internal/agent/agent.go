@@ -1,6 +1,6 @@
 // Package agent runs a remote Streamly node: `streamly agent enroll` and
-// `streamly agent run`. It uses only internal packages (no database, no
-// Redis): the control plane owns all state, the agent owns FFmpeg.
+// `streamly agent run`. It uses only internal packages (no database):
+// the control plane owns all state, the agent owns FFmpeg.
 package agent
 
 import (

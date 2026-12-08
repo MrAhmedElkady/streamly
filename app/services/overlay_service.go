@@ -18,6 +18,7 @@ import (
 	"streamly/app/platform"
 	"streamly/internal/ffmpeg"
 	"streamly/internal/overlay"
+	"streamly/internal/sqlitedb"
 )
 
 type OverlayService struct{ p *platform.Platform }
@@ -127,7 +128,7 @@ func (s *OverlayService) Save(id string, in TemplateInput) (*models.OverlayTempl
 			return ErrNotFound
 		}
 		canvas, _ := json.Marshal(in.Scene.Canvas)
-		if _, err := tx.Exec(`UPDATE overlay_templates SET name = ?, description = ?, canvas = ?::jsonb, updated_at = now() WHERE id = ?`,
+		if _, err := tx.Exec(`UPDATE overlay_templates SET name = ?, description = ?, canvas = ?, updated_at = now() WHERE id = ?`,
 			in.Name, in.Description, string(canvas), id); err != nil {
 			return err
 		}
@@ -154,10 +155,10 @@ func (s *OverlayService) replaceElements(tx orm.Query, templateID string, sc *ov
 			props = "{}"
 		}
 		if _, err := tx.Exec(`INSERT INTO overlay_elements (id, template_id, type, name, z_index, x, y, width, height, rotation, opacity,
-			visible, locked, asset_id, props, timeline) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb)`,
+			visible, locked, asset_id, props, timeline) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			e.ID, templateID, string(e.Type), e.Name, i, e.X, e.Y, e.Width, e.Height, e.Rotation, e.Opacity, e.Visible, e.Locked,
 			e.AssetID, props, tl); err != nil {
-			if strings.Contains(err.Error(), "overlay_elements_pkey") {
+			if sqlitedb.IsUnique(err, "overlay_elements.id") {
 				return &ConflictError{Message: "An element id is already used by another template. Reload the editor and try again."}
 			}
 			return err

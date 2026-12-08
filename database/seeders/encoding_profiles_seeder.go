@@ -46,7 +46,7 @@ func (s *EncodingProfilesSeeder) Run() error {
 		video, _ := json.Marshal(p.Video)
 		audio, _ := json.Marshal(p.Audio)
 		if _, err := facades.Orm().Query().Exec(
-			`INSERT INTO encoding_profiles (id, name, is_system, video, audio) VALUES (?, ?, true, ?::jsonb, ?::jsonb)
+			`INSERT INTO encoding_profiles (id, name, is_system, video, audio) VALUES (?, ?, true, ?, ?)
 			 ON CONFLICT (name) DO UPDATE SET video = EXCLUDED.video, audio = EXCLUDED.audio, is_system = true, updated_at = now()`,
 			models.NewID(), name, string(video), string(audio),
 		); err != nil {

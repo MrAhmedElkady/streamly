@@ -1,6 +1,6 @@
 // Package realtime fans out server events to browser WebSocket clients.
 //
-// Producers call Hub.Publish. Events go through a Broker (Redis pub/sub in
+// Producers call Hub.Publish. Events go through a Broker (in-process in
 // production, in-memory in tests) so every API instance receives every event
 // and delivers it to its own subscribed sockets.
 package realtime

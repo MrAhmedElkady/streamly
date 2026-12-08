@@ -1,34 +1,42 @@
-# Development infrastructure for Streamly.
-# Usage: docker compose up -d
+# Streamly in Docker: one container, data in the "streamly" volume.
+#
+#   docker compose up -d                      # http://SERVER:3000
+#   docker compose logs streamly | grep admin # the first admin password
+#
+# HTTPS on your domain (Caddy, automatic certificates):
+#   STREAMLY_DOMAIN=streamly.example.com docker compose --profile https up -d
+#
+# Development only needs `go run .` (see the README); this file is for running it.
 name: streamly
 
 services:
-  postgres:
-    image: postgres:17-alpine
+  streamly:
+    image: ghcr.io/mrahmedelkady/streamly:${STREAMLY_VERSION:-latest}
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${STREAMLY_PORT:-3000}:3000"
     environment:
-      POSTGRES_DB: streamly
-      POSTGRES_USER: streamly
-      POSTGRES_PASSWORD: streamly  # dev-only credentials
-    ports:
-      - "127.0.0.1:5433:5432"
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      STREAMLY_ADMIN_EMAIL: ${STREAMLY_ADMIN_EMAIL:-admin@streamly.local}
+      STREAMLY_TRUSTED_PROXIES: 172.16.0.0/12
+      SESSION_SECURE: ${SESSION_SECURE:-false}
     volumes:
-      - postgres-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U streamly -d streamly"]
-      interval: 5s
-      retries: 10
+      - streamly:/app/storage
+    stop_grace_period: 45s   # lets running broadcasts stop cleanly
 
-  redis:
-    image: redis:8-alpine
-    ports:
-      - "127.0.0.1:6380:6379"
+  caddy:
+    profiles: [https]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      STREAMLY_DOMAIN: ${STREAMLY_DOMAIN:?set STREAMLY_DOMAIN to your domain}
     volumes:
-      - redis-data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      retries: 10
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [streamly]
 
 volumes:
-  postgres-data:
-  redis-data:
+  streamly:
+  caddy-data:

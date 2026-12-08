@@ -31,8 +31,8 @@ func (c *MetricsController) Live(ctx http.Context) http.Response {
 	return api.Data(ctx, http.StatusOK, http.Json{"status": "ok"})
 }
 
-// Ready reports whether this instance should receive traffic: database and
-// Redis reachable, FFmpeg present, and not shutting down.
+// Ready reports whether this instance should receive traffic: database
+// usable, FFmpeg present, and not shutting down.
 func (c *MetricsController) Ready(ctx http.Context) http.Response {
 	checks, ok := readiness()
 	status := http.StatusOK

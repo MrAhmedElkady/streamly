@@ -193,8 +193,8 @@ function ChannelDialog({ channel, events, onClose }: { channel: Channel | null |
           {type === 'webhook' && <>{field('url', 'URL', 'https://example.com/hooks/streamly')}{field('secret', 'Signing secret', 'At least 16 characters', true)}
             <p className="text-xs text-muted-foreground">Each request has X-Streamly-Timestamp and X-Streamly-Signature: sha256=HMAC(secret, timestamp + "." + body).</p></>}
           <div className="space-y-2">
-            <Label>Send these events</Label>
-            <div className="grid gap-1.5">
+            <Label id="channel-events-label">Send these events</Label>
+            <div role="group" aria-labelledby="channel-events-label" className="grid gap-1.5">
               {events.map((e) => (
                 <label key={e.type} className="flex items-center gap-2 text-sm">
                   <Checkbox checked={chosen.includes(e.type)} onCheckedChange={(c) => setChosen((x) => (c ? [...x, e.type] : x.filter((y) => y !== e.type)))} />{e.label}

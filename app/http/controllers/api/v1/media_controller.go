@@ -29,7 +29,7 @@ func (c *MediaController) Index(ctx http.Context) http.Response {
 		q = q.Where("kind", kind)
 	}
 	if search := ctx.Request().Query("search"); search != "" {
-		q = q.Where("name ILIKE ?", "%"+search+"%")
+		q = q.Where("name LIKE ?", "%"+search+"%")
 	}
 	if err := q.Limit(1000).Find(&assets); err != nil {
 		return fail(ctx, err)

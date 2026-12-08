@@ -3,6 +3,7 @@ package services
 import (
 	"errors"
 	"fmt"
+	"github.com/goravel/framework/contracts/database/orm"
 	"strings"
 	"time"
 
@@ -184,18 +185,27 @@ type dueSchedule struct {
 	NextRunAt       time.Time
 }
 
-// Tick starts due schedules and stops scheduled endings. Rows are claimed
-// with FOR UPDATE SKIP LOCKED, so several API instances never start the
-// same schedule twice; the active-run unique index guards the rest.
+// Tick starts due schedules and stops scheduled endings. Due rows are read
+// and cleared in one write transaction (SQLite runs those one at a time), so
+// an occurrence is claimed exactly once; the active-run unique index guards
+// the rest.
 func (s *ScheduleService) Tick() {
 	var due []dueSchedule
-	err := facades.Orm().Query().Raw(`
-		UPDATE broadcast_schedules s SET last_triggered_at = now(), next_run_at = NULL, updated_at = now()
-		FROM (SELECT id, next_run_at AS due_at FROM broadcast_schedules WHERE enabled AND next_run_at <= now()
-		      ORDER BY next_run_at LIMIT 20 FOR UPDATE SKIP LOCKED) d
-		WHERE s.id = d.id
-		RETURNING s.id, s.broadcast_id, s.kind, s.timezone, s.starts_at, s.rrule, s.duration_seconds, d.due_at AS next_run_at`).Scan(&due)
+	err := facades.Orm().Transaction(func(tx orm.Query) error {
+		if err := tx.Raw(`SELECT id, broadcast_id, kind, timezone, starts_at, rrule, duration_seconds, next_run_at
+			FROM broadcast_schedules WHERE enabled AND next_run_at <= now()
+			ORDER BY next_run_at LIMIT 20`).Scan(&due); err != nil {
+			return err
+		}
+		for _, d := range due {
+			if _, err := tx.Exec(`UPDATE broadcast_schedules SET last_triggered_at = now(), next_run_at = NULL, updated_at = now() WHERE id = ?`, d.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
+		due = nil
 		s.p.Logger.Error("schedule tick", "error", err)
 	}
 	for _, d := range due {
@@ -241,7 +251,7 @@ func (s *ScheduleService) fire(d dueSchedule) {
 		return
 	}
 	if d.DurationSeconds != nil {
-		_, _ = facades.Orm().Query().Exec(`UPDATE broadcast_schedules SET stop_at = now() + make_interval(secs => ?) WHERE id = ?`, *d.DurationSeconds, d.ID)
+		_, _ = facades.Orm().Query().Exec(`UPDATE broadcast_schedules SET stop_at = now_plus(?) WHERE id = ?`, *d.DurationSeconds, d.ID)
 	}
 	Notify().Emit(NotificationEvent{Type: "schedule.starting", Title: name + " is starting on schedule", Link: "/broadcasts/" + d.BroadcastID,
 		DedupeKey: d.ID, Data: map[string]any{"broadcast_id": d.BroadcastID, "schedule_id": d.ID}})

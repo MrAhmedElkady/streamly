@@ -1,6 +1,16 @@
 # Streamly — Database Schema Proposal
 
-Status: Phase 1 proposal · PostgreSQL 17 · 2026-12-08
+Status: Phase 1 design · 2026-12-08
+
+> **Storage now:** Streamly stores this schema in one SQLite file, encrypted
+> with `DB_KEY` (see `database/migrations/20261208000001_create_schema.go`,
+> the source of truth). The design below was written for PostgreSQL. Its
+> types map as follows: `uuid`, `citext`, `inet`, `jsonb` → `text` (emails
+> use `COLLATE NOCASE`); `timestamptz` → `datetime` holding UTC text in the
+> fixed layout `2006-01-02 15:04:05.000`; `bigint identity` → `integer
+> PRIMARY KEY AUTOINCREMENT`; `bytea` → `blob`. The trigram (`pg_trgm`)
+> indexes were dropped; name search uses `LIKE`. Partial unique indexes,
+> CHECK constraints and foreign keys work as described.
 
 ## Conventions
 

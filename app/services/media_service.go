@@ -21,6 +21,7 @@ import (
 	"streamly/app/platform"
 	"streamly/internal/ffmpeg"
 	"streamly/internal/media"
+	"streamly/internal/sqlitedb"
 )
 
 // Upload limits per kind, in bytes.
@@ -420,7 +421,7 @@ func (s *MediaService) CreateFolder(name string, parentID *string) (*models.Medi
 	}
 	f := &models.MediaFolder{Model: models.Model{ID: models.NewID()}, Name: name, ParentID: parentID}
 	if err := facades.Orm().Query().Create(f); err != nil {
-		if strings.Contains(err.Error(), "media_folders_name_unique") {
+		if sqlitedb.IsUnique(err, "media_folders_name_unique") {
 			return nil, fieldError("name", "A folder with this name already exists here.")
 		}
 		return nil, err
@@ -435,7 +436,7 @@ func (s *MediaService) RenameFolder(id, name string) error {
 	}
 	res, err := facades.Orm().Query().Model(&models.MediaFolder{}).Where("id", id).Update("name", name)
 	if err != nil {
-		if strings.Contains(err.Error(), "media_folders_name_unique") {
+		if sqlitedb.IsUnique(err, "media_folders_name_unique") {
 			return fieldError("name", "A folder with this name already exists here.")
 		}
 		return err

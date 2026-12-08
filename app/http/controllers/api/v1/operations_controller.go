@@ -83,10 +83,10 @@ func (c *OperationsController) ServerMetrics(ctx http.Context) http.Response {
 		ActiveRuns float64 `json:"active_runs"`
 	}
 	var rows []point
-	err := facades.Orm().Query().Raw(`SELECT to_char(to_timestamp(floor(extract(epoch FROM recorded_at) / ?) * ?) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS at,
-			avg(cpu_percent) AS cpu_percent, avg(CASE WHEN ram_total_bytes > 0 THEN ram_used_bytes::float / ram_total_bytes * 100 END) AS ram_percent,
+	err := facades.Orm().Query().Raw(`SELECT strftime('%Y-%m-%dT%H:%M:%SZ', (unixepoch(recorded_at) / ?) * ?, 'unixepoch') AS at,
+			avg(cpu_percent) AS cpu_percent, avg(CASE WHEN ram_total_bytes > 0 THEN CAST(ram_used_bytes AS real) / ram_total_bytes * 100 END) AS ram_percent,
 			avg(net_rx_bps) AS net_rx_bps, avg(net_tx_bps) AS net_tx_bps, avg(active_runs) AS active_runs
-		FROM server_heartbeats WHERE server_id = ? AND recorded_at > now() - make_interval(mins => ?)
+		FROM server_heartbeats WHERE server_id = ? AND recorded_at > ago(? * 60)
 		GROUP BY 1 ORDER BY 1`, bucket, bucket, ctx.Request().Route("id"), minutes).Scan(&rows)
 	if err != nil {
 		return fail(ctx, err)
@@ -181,7 +181,7 @@ func (c *OperationsController) Notifications(ctx http.Context) http.Response {
 		return fail(ctx, err)
 	}
 	var unread int64
-	_ = facades.Orm().Query().Raw(`SELECT count(*) FROM notifications n WHERE n.created_at > now() - interval '30 days'
+	_ = facades.Orm().Query().Raw(`SELECT count(*) FROM notifications n WHERE n.created_at > ago(30 * 86400)
 		AND NOT EXISTS (SELECT 1 FROM notification_reads r WHERE r.notification_id = n.id AND r.user_id = ?)`, userID(ctx)).Scan(&unread)
 	out := make([]map[string]any, 0, len(rows))
 	for _, r := range rows {

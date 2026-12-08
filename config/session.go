@@ -4,7 +4,7 @@ import (
 	"github.com/goravel/framework/contracts/session"
 	"github.com/goravel/framework/support/path"
 	"github.com/goravel/framework/support/str"
-	redisfacades "github.com/goravel/redis/facades"
+	appsession "streamly/app/session"
 
 	"streamly/app/facades"
 )
@@ -12,7 +12,7 @@ import (
 func init() {
 	config := facades.Config()
 	config.Add("session", map[string]any{
-		"default": "redis",
+		"default": "database",
 
 		// Session drivers
 		// Available Drivers: "file", "custom"
@@ -20,11 +20,11 @@ func init() {
 			"file": map[string]any{
 				"driver": "file",
 			},
-			"redis": map[string]any{
-				"driver":     "custom",
-				"connection": "default",
+			// Sessions live in the encrypted database file (see app/session).
+			"database": map[string]any{
+				"driver": "custom",
 				"via": func() (session.Driver, error) {
-					return redisfacades.Session("redis")
+					return appsession.NewDatabaseDriver(config.GetInt("SESSION_LIFETIME", 120)), nil
 				},
 			},
 		},

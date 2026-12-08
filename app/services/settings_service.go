@@ -45,7 +45,7 @@ func Settings() map[string]any {
 
 func loadSetting(key string, into any) any {
 	var raw string
-	_ = facades.Orm().Query().Raw(`SELECT value::text FROM system_settings WHERE key = ?`, key).Scan(&raw)
+	_ = facades.Orm().Query().Raw(`SELECT value FROM system_settings WHERE key = ?`, key).Scan(&raw)
 	if raw != "" {
 		_ = json.Unmarshal([]byte(raw), into)
 	}
@@ -113,7 +113,7 @@ func SaveSetting(key string, raw json.RawMessage, userID string) (any, error) {
 		v = t
 	}
 	b, _ := json.Marshal(v)
-	_, err := facades.Orm().Query().Exec(`INSERT INTO system_settings (key, value, updated_by, updated_at) VALUES (?, ?::jsonb, ?, now())
+	_, err := facades.Orm().Query().Exec(`INSERT INTO system_settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, now())
 		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`, key, string(b), userID)
 	return v, err
 }

@@ -2,6 +2,7 @@ package commands
 
 import (
 	"errors"
+	"os"
 
 	"github.com/goravel/framework/contracts/console"
 	"github.com/goravel/framework/contracts/console/command"
@@ -17,7 +18,7 @@ func (c *CreateOwner) Signature() string {
 }
 
 func (c *CreateOwner) Description() string {
-	return "Create a user with the owner role (asks for the password interactively)"
+	return "Create a user with the owner role (asks for the password, or reads STREAMLY_OWNER_PASSWORD)"
 }
 
 func (c *CreateOwner) Extend() command.Extend {
@@ -44,17 +45,21 @@ func (c *CreateOwner) Handle(ctx console.Context) error {
 			return err
 		}
 	}
-	password, err := ctx.Secret("Password (min 12 characters)")
-	if err != nil {
-		return err
-	}
-	confirm, err := ctx.Secret("Confirm password")
-	if err != nil {
-		return err
-	}
-	if password != confirm {
-		ctx.Error("Passwords do not match")
-		return errors.New("passwords do not match")
+	// Non-interactive installs pass the password in STREAMLY_OWNER_PASSWORD,
+	// never as a flag (flags show up in `ps` and shell history).
+	password := os.Getenv("STREAMLY_OWNER_PASSWORD")
+	if password == "" {
+		if password, err = ctx.Secret("Password (min 12 characters)"); err != nil {
+			return err
+		}
+		confirm, err := ctx.Secret("Confirm password")
+		if err != nil {
+			return err
+		}
+		if password != confirm {
+			ctx.Error("Passwords do not match")
+			return errors.New("passwords do not match")
+		}
 	}
 
 	user, err := services.NewUserService().Create(services.CreateUserInput{

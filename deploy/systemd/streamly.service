@@ -1,9 +1,10 @@
 # Streamly control plane (and local streaming server).
-# Install: see docs/deployment.md. Configuration: /etc/streamly/streamly.env
+# install.sh writes this same unit; this copy is for manual installs.
+# Configuration: /etc/streamly/streamly.env
 [Unit]
 Description=Streamly live streaming control plane
 Documentation=file:///opt/streamly/docs/deployment.md
-After=network-online.target postgresql.service redis-server.service
+After=network-online.target
 Wants=network-online.target
 
 [Service]
@@ -12,6 +13,7 @@ User=streamly
 Group=streamly
 WorkingDirectory=/var/lib/streamly
 EnvironmentFile=/etc/streamly/streamly.env
+Environment=HOME=/var/lib/streamly XDG_CACHE_HOME=/var/lib/streamly/.cache
 ExecStart=/opt/streamly/streamly
 Restart=on-failure
 RestartSec=3

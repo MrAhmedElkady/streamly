@@ -34,6 +34,6 @@ type OverlayElement struct {
 	Visible    bool              `json:"visible"`
 	Locked     bool              `json:"locked"`
 	AssetID    *string           `gorm:"type:uuid" json:"asset_id"`
-	Props      json.RawMessage   `gorm:"type:jsonb" json:"props"`
+	Props      json.RawMessage   `json:"props"`
 	Timeline   *overlay.Timeline `gorm:"serializer:json" json:"timeline"`
 }

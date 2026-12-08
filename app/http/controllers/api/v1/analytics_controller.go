@@ -60,15 +60,15 @@ func (c *AnalyticsController) Summary(ctx http.Context) http.Response {
 	_ = q.Raw(`
 		WITH r AS (
 			SELECT broadcast_id, status, end_reason,
-			       GREATEST(COALESCE(live_at, started_at), ?::timestamptz) AS s,
-			       LEAST(COALESCE(ended_at, now()), ?::timestamptz) AS e,
+			       max(COALESCE(live_at, started_at), ?) AS s,
+			       min(COALESCE(ended_at, now()), ?) AS e,
 			       live_at
 			FROM broadcast_runs WHERE started_at < ? AND COALESCE(ended_at, now()) > ?)
 		SELECT count(*) AS runs, count(DISTINCT broadcast_id) AS broadcasts,
 		       count(*) FILTER (WHERE status = 'failed') AS failed,
 		       count(*) FILTER (WHERE status <> 'failed' AND live_at IS NOT NULL) AS successful,
-		       COALESCE(sum(EXTRACT(epoch FROM e - s)) FILTER (WHERE live_at IS NOT NULL AND e > s), 0) AS stream_seconds,
-		       COALESCE(avg(EXTRACT(epoch FROM e - s)) FILTER (WHERE live_at IS NOT NULL AND e > s), 0) AS avg_run_seconds,
+		       COALESCE(sum((julianday(e) - julianday(s)) * 86400) FILTER (WHERE live_at IS NOT NULL AND e > s), 0) AS stream_seconds,
+		       COALESCE(avg((julianday(e) - julianday(s)) * 86400) FILTER (WHERE live_at IS NOT NULL AND e > s), 0) AS avg_run_seconds,
 		       (SELECT COALESCE(avg(bitrate_kbps), 0) FROM broadcast_statistics WHERE bucket BETWEEN ? AND ? AND bitrate_kbps > 0) AS avg_bitrate_kbps
 		FROM r`, from, to, to, from, from, to).Scan(&totals)
 
@@ -80,14 +80,17 @@ func (c *AnalyticsController) Summary(ctx http.Context) http.Response {
 	}
 	var days []day
 	_ = q.Raw(`
-		WITH d AS (SELECT generate_series(date_trunc('day', ?::timestamptz), date_trunc('day', ?::timestamptz), interval '1 day') AS day)
-		SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
-		       COALESCE(sum(EXTRACT(epoch FROM LEAST(COALESCE(r.ended_at, now()), d.day + interval '1 day') - GREATEST(r.live_at, d.day))) FILTER (
-		           WHERE r.live_at IS NOT NULL AND LEAST(COALESCE(r.ended_at, now()), d.day + interval '1 day') > GREATEST(r.live_at, d.day)), 0) / 3600 AS stream_hours,
-		       count(r.id) FILTER (WHERE r.started_at >= d.day AND r.started_at < d.day + interval '1 day') AS runs,
-		       count(r.id) FILTER (WHERE r.status = 'failed' AND r.started_at >= d.day AND r.started_at < d.day + interval '1 day') AS failures
-		FROM d LEFT JOIN broadcast_runs r ON r.started_at < d.day + interval '1 day' AND COALESCE(r.ended_at, now()) > d.day
-		GROUP BY d.day ORDER BY d.day`, from, to).Scan(&days)
+		WITH RECURSIVE d(day, next) AS (
+		    SELECT strftime('%Y-%m-%d 00:00:00.000', ?), strftime('%Y-%m-%d %H:%M:%f', ?, 'start of day', '+1 day')
+		    UNION ALL
+		    SELECT next, strftime('%Y-%m-%d %H:%M:%f', next, '+1 day') FROM d WHERE next <= ?)
+		SELECT substr(d.day, 1, 10) AS day,
+		       COALESCE(sum((julianday(min(COALESCE(r.ended_at, now()), d.next)) - julianday(max(r.live_at, d.day))) * 86400) FILTER (
+		           WHERE r.live_at IS NOT NULL AND min(COALESCE(r.ended_at, now()), d.next) > max(r.live_at, d.day)), 0) / 3600 AS stream_hours,
+		       count(r.id) FILTER (WHERE r.started_at >= d.day AND r.started_at < d.next) AS runs,
+		       count(r.id) FILTER (WHERE r.status = 'failed' AND r.started_at >= d.day AND r.started_at < d.next) AS failures
+		FROM d LEFT JOIN broadcast_runs r ON r.started_at < d.next AND COALESCE(r.ended_at, now()) > d.day
+		GROUP BY d.day ORDER BY d.day`, from, from, to).Scan(&days)
 	if days == nil {
 		days = []day{}
 	}
@@ -106,7 +109,7 @@ func (c *AnalyticsController) Summary(ctx http.Context) http.Response {
 	_ = q.Raw(`SELECT d.id AS destination_id, d.name, d.platform, count(o.id) AS runs,
 			count(o.id) FILTER (WHERE o.status = 'failed') AS failed, COALESCE(sum(o.reconnect_count), 0) AS reconnects,
 			COALESCE(sum(o.bytes_sent), 0) AS bytes_sent,
-			CASE WHEN count(o.id) = 0 THEN 1 ELSE 1 - (count(o.id) FILTER (WHERE o.status = 'failed' OR o.reconnect_count > 0))::float / count(o.id) END AS reliability
+			CASE WHEN count(o.id) = 0 THEN 1 ELSE 1 - CAST(count(o.id) FILTER (WHERE o.status = 'failed' OR o.reconnect_count > 0) AS real) / count(o.id) END AS reliability
 		FROM destinations d
 		JOIN broadcast_run_outputs o ON o.destination_id = d.id
 		JOIN broadcast_runs r ON r.id = o.run_id AND r.started_at BETWEEN ? AND ?
@@ -123,9 +126,9 @@ func (c *AnalyticsController) Summary(ctx http.Context) http.Response {
 	}
 	bucket := max(300, int(to.Sub(from).Seconds())/200)
 	var host []hostPoint
-	_ = q.Raw(`SELECT to_char(to_timestamp(floor(extract(epoch FROM recorded_at) / ?) * ?) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS at,
+	_ = q.Raw(`SELECT strftime('%Y-%m-%dT%H:%M:%SZ', (unixepoch(recorded_at) / ?) * ?, 'unixepoch') AS at,
 			avg(cpu_percent) AS cpu_percent,
-			avg(CASE WHEN ram_total_bytes > 0 THEN ram_used_bytes::float / ram_total_bytes * 100 END) AS ram_percent,
+			avg(CASE WHEN ram_total_bytes > 0 THEN CAST(ram_used_bytes AS real) / ram_total_bytes * 100 END) AS ram_percent,
 			avg(net_tx_bps) / 1e6 AS net_tx_mbps
 		FROM server_heartbeats WHERE recorded_at BETWEEN ? AND ? GROUP BY 1 ORDER BY 1`, bucket, bucket, from, to).Scan(&host)
 	if host == nil {

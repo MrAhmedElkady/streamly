@@ -29,6 +29,7 @@ import (
 	"streamly/internal/ffmpeg"
 	"streamly/internal/node"
 	"streamly/internal/process"
+	"streamly/internal/sqlitedb"
 )
 
 // LocalNodeID tags processes started by the control plane itself.
@@ -163,11 +164,11 @@ func (h *NodeHub) Enroll(in EnrollRequest, ip string) (string, error) {
 	}
 	_, err = facades.Orm().Query().Exec(`INSERT INTO streaming_servers (id, name, kind, hostname, ip_address, os, arch, go_version, ffmpeg_version,
 		cpu_model, cpu_cores, ram_total_bytes, capabilities, public_key, status, max_concurrent_runs)
-		VALUES (?, ?, 'remote', ?, NULLIF(?, '')::inet, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, 'pending', 10)`,
+		VALUES (?, ?, 'remote', ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 10)`,
 		id, name, in.Host.Hostname, ip, in.Host.OS, in.Host.Arch, in.Host.GoVersion, version, in.Host.CPUModel, in.Host.CPUCores,
 		in.Host.RAMTotalBytes, string(capsJSON), in.PublicKey)
 	if err != nil {
-		if strings.Contains(err.Error(), "streaming_servers_name_unique") {
+		if sqlitedb.IsUnique(err, "streaming_servers.name") {
 			return "", fieldError("name", "A server with that name already exists.")
 		}
 		return "", err
@@ -193,7 +194,7 @@ func (h *NodeHub) Remove(id string) error {
 	if n := h.get(id); n != nil {
 		n.close("server removed")
 	}
-	_, err := facades.Orm().Query().Exec(`UPDATE streaming_servers SET deleted_at = now(), status = 'disabled', name = name || ' (removed ' || id::text || ')' WHERE id = ?`, id)
+	_, err := facades.Orm().Query().Exec(`UPDATE streaming_servers SET deleted_at = now(), status = 'disabled', name = name || ' (removed ' || id || ')' WHERE id = ?`, id)
 	return err
 }
 
@@ -581,7 +582,7 @@ func (n *RemoteNode) onHello(h node.Hello) {
 		version = h.Host.Capabilities.Version
 	}
 	_, _ = facades.Orm().Query().Exec(`UPDATE streaming_servers SET hostname = ?, os = ?, arch = ?, go_version = ?, ffmpeg_version = ?, cpu_model = ?,
-		cpu_cores = ?, ram_total_bytes = ?, capabilities = ?::jsonb, status = 'online', last_heartbeat_at = now(), updated_at = now() WHERE id = ?`,
+		cpu_cores = ?, ram_total_bytes = ?, capabilities = ?, status = 'online', last_heartbeat_at = now(), updated_at = now() WHERE id = ?`,
 		h.Host.Hostname, h.Host.OS, h.Host.Arch, h.Host.GoVersion, version, h.Host.CPUModel, h.Host.CPUCores, h.Host.RAMTotalBytes, string(capsJSON), n.id)
 	// Re-attach runs the agent kept going while we were apart; stop the ones
 	// that ended here meanwhile (e.g. stopped while the server was offline).

@@ -3,6 +3,23 @@
 Status: Phase 1 proposal · 2026-12-08
 Companion documents: [database-schema.md](database-schema.md) · [implementation-plan.md](implementation-plan.md)
 
+> **Update: single-binary storage.** PostgreSQL and Redis have been removed.
+> Streamly now runs as one process with no external services:
+>
+> | Was | Now |
+> |---|---|
+> | PostgreSQL | One SQLite file (`goravel/sqlite`, `ncruces/go-sqlite3`, pure Go), encrypted at rest with `DB_KEY` through the Adiantum VFS. WAL mode, foreign keys on, `busy_timeout` 10 s. See `internal/sqlitedb`. |
+> | Redis sessions | `sessions` table in the same encrypted file (`app/session`), so logins survive restarts |
+> | Redis cache, rate limits | In-process memory store |
+> | Redis queue | `sync` (nothing is queued; background work runs in Streamly's own loops) |
+> | Redis pub/sub for realtime | In-process `MemoryBroker`; one API instance per installation |
+> | `FOR UPDATE` / `SKIP LOCKED` | Write transactions take SQLite's write lock at `BEGIN` (`_txlock=immediate`), so they run one at a time |
+>
+> Releases ship one binary per architecture plus `install.sh`, which sets up
+> a systemd service (see [deployment.md](deployment.md)). The sections below
+> are the original design record; where they mention PostgreSQL or Redis,
+> read the table above.
+
 ---
 
 ## 1. Verified environment
@@ -72,7 +89,7 @@ must exist regardless.
   - Dev: Vite on `:5173` proxies `/api` and `/ws` to Goravel on `:3000`.
   - Prod: Goravel serves the built SPA (`go:embed` of `resources/frontend/dist`)
     with an SPA fallback route; one binary ships everything.
-- Browser auth: Goravel **session guard**, Redis session store, cookie
+- Browser auth: Goravel **session guard**, database session store (`sessions` table), cookie
   `HttpOnly; Secure; SameSite=Lax`. CSRF token from `GET /api/v1/auth/csrf`,
   sent in `X-CSRF-TOKEN` on mutating requests.
 - CORS stays enabled only for explicitly configured origins (for API-token
@@ -140,7 +157,7 @@ internal/
   pipeline/      output planning (profile grouping, tee vs fan-out)
   process/       executor, supervisor, identity, reconciliation
   node/          Node interface, LocalNode, RemoteNode, agent protocol
-  realtime/      topic hub, throttling/coalescing, Redis bridge
+  realtime/      topic hub, throttling/coalescing, in-process broker
   media/         asset ingest, MIME sniffing, thumbnails, content addressing
   monitoring/    host metrics (CPU/RAM/net/disk)
   security/      SSRF policy, egress proxy, SecretBox, redaction
@@ -300,8 +317,9 @@ detection checks for it.
 - Clients subscribe to topics: `overview`, `broadcast:<id>`,
   `broadcast:<id>:logs`, `node:<id>`, `notifications`. Authorization is checked
   per subscription.
-- Producers publish to Redis pub/sub; each API instance relays to its own
-  sockets, so several API instances can run behind a load balancer.
+- Producers publish to the in-process broker, which relays to the sockets of
+  this instance. (Originally Redis pub/sub for several instances; Streamly now
+  runs one instance per installation.)
 - **Throttling**: progress is coalesced to at most 1 message/s per run; host
   metrics every 5s; log lines are batched every 250ms, capped per second, and
   only sent to sockets subscribed to that run's log topic. Lifecycle events are
@@ -415,18 +433,19 @@ The browser preview and FFmpeg output must match. To make that possible:
 ## 13. Production operations (Phase 7)
 
 - **Health:** `/api/health/live` (process), `/api/health/ready` (database,
-  Redis, FFmpeg, not draining), `/metrics` (Prometheus format, bearer token).
+  cache, FFmpeg, not draining), `/metrics` (Prometheus format, bearer token).
 - **Background jobs** run through `obs.Track`. Each iteration records its
   duration and last success, and a panic is recovered and counted instead of
   stopping the loop.
 - **Shutdown:** SIGTERM marks local runs `end_reason = 'shutdown'` before
   stopping them. Boot then resumes them as attempt 1 regardless of the
   recovery policy, and records them as `stopped/shutdown`, not as failures.
-- **Dependency outages:** a probe pings Redis every 2 s. While Redis is down,
-  `RequireDependencies` answers 503 ahead of the session store and the rate
-  limiter, so requests don't hang. A PostgreSQL outage does not interrupt
-  running streams; the loops log, carry on, and recover when it returns.
-- **Concurrency limit:** the start transaction locks the server's row and
-  counts its active runs.
+- **Dependency outages:** a probe runs `SELECT 1` on the database every 2 s.
+  While the database file is unusable (disk full, permissions, wrong key),
+  `RequireDependencies` answers 503 ahead of the session store, so requests
+  fail fast. Running streams are not interrupted; the loops log, carry on, and
+  recover when it is usable again.
+- **Concurrency limit:** the start transaction (a SQLite write transaction,
+  so starts run one at a time) counts the server's active runs.
 - See `docs/runbooks.md`, `docs/failure-drills.md`, `docs/load-test.md`,
   `docs/deployment.md`.

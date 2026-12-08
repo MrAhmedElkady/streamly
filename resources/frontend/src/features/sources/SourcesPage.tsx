@@ -60,13 +60,13 @@ function SourceTable({ sources, canManage, onEdit }: { sources: Source[]; canMan
   const del = useDeleteSource()
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-surface">
-      <table className="w-full min-w-[36rem] text-[0.8125rem]">
+      <table className="w-full text-[0.8125rem] sm:min-w-[36rem]">
         <thead>
           <tr className="border-b border-border text-left text-xs text-muted-foreground">
             <th className="px-4 py-2.5 font-medium">Name</th>
             <th className="hidden px-4 py-2.5 font-medium lg:table-cell">Type</th>
             <th className="px-4 py-2.5 font-medium">Status</th>
-            <th className="px-4 py-2.5 font-medium">Video</th>
+            <th className="hidden px-4 py-2.5 font-medium sm:table-cell">Video</th>
             <th className="hidden px-4 py-2.5 font-medium lg:table-cell">Audio</th>
             <th className="hidden px-4 py-2.5 font-medium lg:table-cell">Checked</th>
             <th className="w-12 px-2" />
@@ -79,7 +79,7 @@ function SourceTable({ sources, canManage, onEdit }: { sources: Source[]; canMan
             const checking = (probe.isPending && probe.variables === s.id) || (s.health_status === 'unknown' && !s.last_checked_at)
             return (
               <tr key={s.id} className="h-[var(--row-h)] border-b border-border last:border-b-0 hover:bg-accent/40">
-                <td className="max-w-80 px-4 py-2">
+                <td className="max-w-[11rem] px-4 py-2 sm:max-w-80">
                   <p className="truncate font-medium">{s.name}</p>
                   <p className="truncate text-xs text-muted-foreground">{s.type === 'playlist' ? `${s.asset_ids?.length ?? 0} videos${s.options.loop ? ', looping' : ''}` : s.url || s.file_path}</p>
                 </td>
@@ -94,7 +94,7 @@ function SourceTable({ sources, canManage, onEdit }: { sources: Source[]; canMan
                     <HealthBadge status={s.health_status} checking={checking} />
                   )}
                 </td>
-                <td className="tabular px-4">
+                <td className="tabular hidden px-4 sm:table-cell">
                   {v ? <>{resolution(v.width, v.height)} <span className="text-muted-foreground">{v.fps} fps, {v.codec}</span></> : '—'}
                 </td>
                 <td className="tabular hidden px-4 lg:table-cell">

@@ -87,13 +87,13 @@ export function DestinationDialog({ open, onOpenChange, destination }: {
             <FieldError message={errors.name?.message} />
           </div>
           <div className="space-y-1.5">
-            <Label>Platform</Label>
+            <Label htmlFor="dest-platform">Platform</Label>
             <Controller
               control={form.control}
               name="platform"
               render={({ field }) => (
                 <Select value={field.value} onValueChange={(v) => onPlatformChange(v as DestinationPlatform)}>
-                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="dest-platform" className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {PLATFORMS.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}
                   </SelectContent>

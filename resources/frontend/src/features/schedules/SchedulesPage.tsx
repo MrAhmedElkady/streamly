@@ -214,8 +214,8 @@ function ScheduleDialog({ schedule, onClose }: { schedule: Schedule | null | und
           </div>
           {kind === 'recurring' && (
             <div className="space-y-2">
-              <Label>Repeats</Label>
-              <div className="flex rounded-md border border-input p-0.5">
+              <Label id="schedule-repeats-label">Repeats</Label>
+              <div role="group" aria-labelledby="schedule-repeats-label" className="flex rounded-md border border-input p-0.5">
                 {[['HOURLY', 'Every hour'], ['DAILY', 'Every day'], ['WEEKLY', 'On days']].map(([v, l]) => (
                   <button key={v} type="button" aria-pressed={freq === v} onClick={() => setFreq(v)}
                     className={cn('h-7 flex-1 rounded-[4px] text-xs text-muted-foreground', freq === v && 'bg-accent text-foreground')}>{l}</button>

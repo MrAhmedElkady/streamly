@@ -80,12 +80,12 @@ export function SourceDialog({ open, onOpenChange, source }: { open: boolean; on
           </div>
 
           <div className="space-y-1.5">
-            <Label>Type</Label>
+            <Label id="source-type-label">Type</Label>
             <Controller
               control={form.control}
               name="type"
               render={({ field }) => (
-                <ToggleGroup type="single" variant="outline" value={field.value} onValueChange={(v) => v && field.onChange(v)} className="w-full">
+                <ToggleGroup aria-labelledby="source-type-label" type="single" variant="outline" value={field.value} onValueChange={(v) => v && field.onChange(v)} className="w-full">
                   {TYPES.map((t) => (
                     <ToggleGroupItem key={t.value} value={t.value} className="flex-1 data-[state=on]:bg-brand-soft data-[state=on]:text-foreground">
                       {t.label}
@@ -181,9 +181,9 @@ function PlaylistPicker({ value, onChange, error }: { value: string[]; onChange:
   }
   return (
     <div className="space-y-2">
-      <Label>Videos, in play order</Label>
+      <Label id="playlist-order-label">Videos, in play order</Label>
       {value.length > 0 && (
-        <ol className="divide-y divide-border rounded-md border border-border">
+        <ol aria-labelledby="playlist-order-label" className="divide-y divide-border rounded-md border border-border">
           {value.map((id, i) => (
             <li key={id} className="flex items-center gap-2 px-2 py-1.5 text-sm">
               <span className="tabular w-5 text-right text-xs text-muted-foreground">{i + 1}</span>

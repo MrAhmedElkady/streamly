@@ -57,7 +57,7 @@ function BroadcastTable({ broadcasts, canManage }: { broadcasts: Broadcast[]; ca
   const navigate = useNavigate()
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-surface">
-      <table className="w-full min-w-[34rem] text-[0.8125rem]">
+      <table className="w-full text-[0.8125rem] sm:min-w-[34rem]">
         <thead>
           <tr className="border-b border-border text-left text-xs text-muted-foreground">
             <th className="px-4 py-2.5 font-medium">Broadcast</th>
@@ -77,7 +77,7 @@ function BroadcastTable({ broadcasts, canManage }: { broadcasts: Broadcast[]; ca
             const primary = b.sources.find((s) => s.role === 'primary')
             return (
               <tr key={b.id} className="h-[var(--row-h)] border-b border-border last:border-b-0 hover:bg-accent/40">
-                <td className="max-w-72 px-4 py-2">
+                <td className="max-w-[12rem] px-4 py-2 sm:max-w-72">
                   <Link to={`/broadcasts/${b.id}`} className="block truncate font-medium hover:text-brand focus-visible:text-brand focus-visible:outline-none">{b.name}</Link>
                   <p className="truncate text-xs text-muted-foreground">{b.encoding_profile?.name}</p>
                 </td>

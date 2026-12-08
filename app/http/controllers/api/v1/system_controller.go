@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"streamly/internal/buildinfo"
 	"time"
 
 	"github.com/goravel/framework/contracts/http"
@@ -34,6 +35,7 @@ func (c *SystemController) Info(ctx http.Context) http.Response {
 	return api.Data(ctx, http.StatusOK, http.Json{
 		"name":            facades.Config().GetString("app.name"),
 		"env":             facades.Config().GetString("app.env"),
+		"version":         buildinfo.Version,
 		"goravel_version": support.Version,
 	})
 }
