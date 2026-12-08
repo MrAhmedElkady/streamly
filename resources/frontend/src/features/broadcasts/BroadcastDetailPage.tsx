@@ -19,6 +19,7 @@ import { BroadcastControls } from './BroadcastActions'
 import { BroadcastDialog } from './BroadcastDialog'
 import { BitrateChart, type BitratePoint } from './BitrateChart'
 import { DestinationOutputs } from './DestinationOutputs'
+import { LiveTextPanel } from './LiveTextPanel'
 import { LogTerminal } from './LogTerminal'
 
 const LIVE_WINDOW = 600 // points kept from the socket (~10 minutes at 1/s)
@@ -77,6 +78,7 @@ export function BroadcastDetailPage() {
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
           <div className="min-w-0 space-y-6">
             <LiveMetrics broadcast={b} livePoints={livePoints} onRunChange={() => setLivePoints([])} />
+            <LiveTextPanel broadcast={b} />
             <DestinationOutputs broadcast={b} />
             <div className="h-[28rem]"><LogTerminal broadcastId={b.id} /></div>
             <RunHistory broadcastId={b.id} />

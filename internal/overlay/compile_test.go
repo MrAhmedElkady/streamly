@@ -197,3 +197,10 @@ func TestRenderEveryElementType(t *testing.T) {
 	require.NoError(t, err)
 	assert.Greater(t, info.Size(), int64(10_000))
 }
+
+// Keep in sync with resources/frontend/src/features/studio/svg.test.ts.
+func TestShapeSVGMatchesFrontend(t *testing.T) {
+	assert.Equal(t,
+		`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 100 50"><rect x="0" y="0" width="100" height="50" rx="0" fill="#112233" fill-opacity="1" stroke="none" stroke-width="0"/></svg>`,
+		ShapeSVG(100, 50, ShapeProps{Shape: "rect", Fill: "#112233", FillOpacity: 1}))
+}

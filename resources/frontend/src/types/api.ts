@@ -140,6 +140,7 @@ export interface Broadcast {
   encoding_profile_id: string
   encoding_profile?: { id: string; name: string }
   output_strategy: 'auto' | 'tee' | 'fanout'
+  overlay_template_id: string | null
   recovery_policy: RecoveryPolicy
   current_run: CurrentRun | null
   sources: { role: 'primary' | 'fallback' | 'slate'; priority: number; source_id: string; source: Partial<Source> & { id: string; name: string; type: SourceType } }[]
@@ -198,4 +199,42 @@ export interface DestinationHistory {
   last_error: string | null
   started_at: string
   ended_at: string | null
+}
+
+export type AssetKind = 'image' | 'video' | 'audio' | 'font'
+
+export interface MediaAsset {
+  id: string
+  folder_id: string | null
+  kind: AssetKind
+  name: string
+  original_filename: string
+  mime_type: string
+  size_bytes: number
+  width: number | null
+  height: number | null
+  duration_ms: number | null
+  metadata: Record<string, unknown>
+  status: 'processing' | 'ready' | 'failed'
+  error: string | null
+  has_thumbnail: boolean
+  file_url: string
+  thumbnail_url: string
+  source_path: string
+  created_at: string
+  updated_at: string
+}
+
+export interface MediaFolder {
+  id: string
+  parent_id: string | null
+  name: string
+}
+
+export interface FontInfo {
+  id: string
+  family: string
+  style: string
+  source: 'system' | 'upload'
+  scripts: ('latin' | 'arabic')[]
 }

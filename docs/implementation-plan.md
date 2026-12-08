@@ -131,7 +131,25 @@ affect the others.
 
 ---
 
-## Phase 5 — Media library & Studio
+## Phase 5 — Media library & Studio ✅ (2026-12-08)
+
+Done. Verified end to end: an overlay designed in the Studio (moved lower third, mixed
+Arabic/Latin text, clock, logo, ticker) went live, and its texts were changed on air from the
+broadcast page without a restart; frames grabbed from the RTMP receiver show the result.
+Notes and decisions:
+- Uploads are chunked (2 MB pieces) because Goravel's 4 MB body limit is global and
+  multipart parsing would buffer large files in memory.
+- Text uses FFmpeg `drawtext` (HarfBuzz/FriBidi shaping, so Arabic works) on per-element
+  transparent canvases; shapes, borders and bars are SVG rendered by librsvg in FFmpeg and
+  by the browser in the Studio (same generator in Go and TS, tested for equality).
+- `drawtext` has no per-character font fallback and no letter spacing: text the chosen font
+  cannot draw is rejected with a clear message, and letter spacing is not offered.
+  DejaVu Sans is the default because it covers both Latin and Arabic.
+- Month/day names in dates are English (strftime in the C locale).
+- Countdowns are computed from the moment the broadcast starts.
+- Item 5 (preview) is the "Check with FFmpeg" button: the server renders the unsaved scene
+  with the same filter graph a broadcast uses.
+
 
 1. Media library: upload (chunked), MIME sniffing, SVG sanitize + rasterize,
    thumbnails (queued job), folders, search, rename, delete (blocked when in use).

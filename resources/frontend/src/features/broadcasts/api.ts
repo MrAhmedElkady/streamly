@@ -125,6 +125,7 @@ export interface BroadcastPayload {
   destination_ids: string[]
   destination_profiles: Record<string, string>
   output_strategy: 'auto' | 'tee' | 'fanout'
+  overlay_template_id: string | null
   recovery_policy: RecoveryPolicy
 }
 
@@ -157,5 +158,19 @@ export function useDeleteBroadcast() {
   return useMutation({
     mutationFn: (id: string) => api.delete(`broadcasts/${id}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: broadcastsKey }),
+  })
+}
+
+export interface LiveText { key: string; label: string; text: string }
+
+export function useLiveTexts(id: string, enabled: boolean) {
+  return useQuery({ queryKey: ['broadcasts', id, 'overlay-text'], queryFn: () => api.get<LiveText[]>(`broadcasts/${id}/overlay-text`), enabled })
+}
+
+export function useSetLiveText(id: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { key: string; text: string }) => api.put(`broadcasts/${id}/overlay-text`, body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['broadcasts', id, 'overlay-text'] }),
   })
 }

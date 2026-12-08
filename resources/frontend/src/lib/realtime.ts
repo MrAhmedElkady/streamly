@@ -90,7 +90,9 @@ class RealtimeClient {
       } catch {
         return
       }
-      if (!event.topic) return // control replies (subscribed, pong, error)
+      // Control replies (subscribed, unsubscribed, error, pong) carry a topic
+      // but no timestamp; only real events have ts.
+      if (!event.topic || !event.ts) return
       this.handlers.get(event.topic)?.forEach((h) => h(event))
     }
     ws.onclose = () => {

@@ -17,6 +17,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { platformLabel, useDestinations, useEncodingProfiles } from '@/features/destinations/api'
 import { useSources } from '@/features/sources/api'
+import { useTemplates } from '@/features/studio/api'
 import { ApiError } from '@/lib/api'
 import type { Broadcast } from '@/types/api'
 import { useSaveBroadcast } from './api'
@@ -30,6 +31,7 @@ const schema = z.object({
   destination_ids: z.array(z.string()).min(1, 'Choose at least one destination.').max(20),
   destination_profiles: z.record(z.string(), z.string()),
   output_strategy: z.enum(['auto', 'tee', 'fanout']),
+  overlay_template_id: z.string(),
   recovery_enabled: z.boolean(),
   max_attempts: z.coerce.number<number>().int().min(0).max(1000),
   use_fallback_source: z.boolean(),
@@ -40,6 +42,7 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
   const sources = useSources()
   const destinations = useDestinations()
   const profiles = useEncodingProfiles()
+  const templates = useTemplates()
   const save = useSaveBroadcast(broadcast?.id)
   const navigate = useNavigate()
   const form = useForm<Values>({ resolver: zodResolver(schema) })
@@ -58,6 +61,7 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
       destination_ids: broadcast?.destinations.map((d) => d.destination_id) ?? [],
       destination_profiles: Object.fromEntries((broadcast?.destinations ?? []).filter((d) => d.encoding_profile_id).map((d) => [d.destination_id, d.encoding_profile_id as string])),
       output_strategy: broadcast?.output_strategy ?? 'auto',
+      overlay_template_id: broadcast?.overlay_template_id ?? '',
       recovery_enabled: broadcast?.recovery_policy.enabled ?? true,
       max_attempts: broadcast?.recovery_policy.max_attempts ?? 10,
       use_fallback_source: broadcast?.recovery_policy.use_fallback_source ?? true,
@@ -73,6 +77,7 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
         destination_ids: v.destination_ids,
         destination_profiles: Object.fromEntries(Object.entries(v.destination_profiles).filter(([id, p]) => p && v.destination_ids.includes(id))),
         output_strategy: v.output_strategy,
+        overlay_template_id: v.overlay_template_id || null,
         recovery_policy: {
           initial_backoff_secs: base.initial_backoff_secs, max_backoff_secs: base.max_backoff_secs, reset_after_secs: base.reset_after_secs,
           enabled: v.recovery_enabled, max_attempts: v.max_attempts, use_fallback_source: v.use_fallback_source,
@@ -226,6 +231,20 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
                   : 'Each destination has its own connection. One that drops reconnects by itself while the others keep going.'}
               </p>
             </div>
+          </fieldset>
+
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">Overlay</legend>
+            <Controller control={form.control} name="overlay_template_id" render={({ field }) => (
+              <Select value={field.value || 'none'} onValueChange={(v) => field.onChange(v === 'none' ? '' : v)}>
+                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No overlay</SelectItem>
+                  {templates.data?.map((t) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            )} />
+            <p className="text-xs text-muted-foreground">Overlays need re-encoding, so they don't work with the Passthrough profile. Design them in the <Link className="underline" to="/studio">Studio</Link>.</p>
           </fieldset>
 
           <fieldset className="space-y-3 rounded-md border border-border p-4">

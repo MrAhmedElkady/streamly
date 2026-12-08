@@ -10,8 +10,11 @@ import { RouteError } from '@/pages/RouteError'
 import { BroadcastDetailPage } from '@/features/broadcasts/BroadcastDetailPage'
 import { BroadcastsPage } from '@/features/broadcasts/BroadcastsPage'
 import { DestinationsPage } from '@/features/destinations/DestinationsPage'
+import { MediaPage } from '@/features/media/MediaPage'
+import { StudioEditor } from '@/features/studio/StudioEditor'
+import { StudioListPage } from '@/features/studio/StudioListPage'
 import { SourcesPage } from '@/features/sources/SourcesPage'
-import { AnalyticsPage, MediaPage, SchedulesPage, ServersPage, StudioPage } from '@/pages/sections'
+import { AnalyticsPage, SchedulesPage, ServersPage } from '@/pages/sections'
 
 const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
@@ -27,7 +30,8 @@ const router = createBrowserRouter([
           { index: true, element: <OverviewPage /> },
           { path: 'broadcasts', element: <BroadcastsPage /> },
           { path: 'broadcasts/:id', element: <BroadcastDetailPage /> },
-          { path: 'studio', element: <StudioPage /> },
+          { path: 'studio', element: <StudioListPage /> },
+              { path: 'studio/:id', element: <StudioEditor /> },
           { path: 'schedules', element: <SchedulesPage /> },
           { path: 'sources', element: <SourcesPage /> },
           { path: 'destinations', element: <DestinationsPage /> },
