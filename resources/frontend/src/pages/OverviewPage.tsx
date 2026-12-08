@@ -88,7 +88,7 @@ export function OverviewPage() {
                         <p>{b.status === 'live' && p ? formatBitrate(p.bitrate_kbps) : '—'}</p>
                         <p className="text-xs text-muted-foreground">{b.status === 'live' && liveAt ? formatDuration(now - liveAt) : ''}</p>
                       </div>
-                      <BroadcastControls broadcast={b} size="sm" />
+                      <BroadcastControls broadcast={b} size="sm" compact />
                     </li>
                   )
                 })}

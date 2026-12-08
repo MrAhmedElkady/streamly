@@ -102,7 +102,23 @@ reconciled. Integration tests run real FFmpeg against `lavfi` test sources.
 
 ---
 
-## Phase 4 — Destinations
+## Phase 4 — Destinations ✅ (2026-12-08)
+
+Done. Verified with two local RTMP receivers on one broadcast: killing one put only that
+destination into "reconnecting" (the broadcast and the other destination stayed live), and
+it reconnected by itself when its receiver returned; the UI updated live without refresh.
+Covered by `TestFanoutIsolatesDestinations` with real FFmpeg.
+Notes:
+- `auto` strategy: one destination → direct output; several → fan-out. `tee` stays
+  available; `fanout` forces independent pushers even for one destination.
+- Destinations sharing a profile share an encoder; a broadcast may use up to 3 profiles
+  (each is a separate encoder that pulls the source again — `split` in one graph is a later
+  optimization).
+- A pusher that (re)joins mid-stream starts before the next keyframe; viewers recover at
+  that keyframe (2 s GOP in the built-in profiles).
+- "Send test" really publishes 5 s to the platform; the UI says so before sending.
+- The stream key is in each pusher's argv (same limitation as before; see architecture §10).
+
 
 1. Destinations library: platforms (Telegram, YouTube, custom RTMP/RTMPS),
    encrypted write-only stream keys, test-connection action.

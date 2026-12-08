@@ -100,7 +100,21 @@ export interface Progress {
   at: string
 }
 
+export type OutputStatus = 'connecting' | 'live' | 'reconnecting' | 'failed' | 'stopped'
+
+export interface RunOutput {
+  destination_id: string
+  status: OutputStatus
+  bytes_sent: number
+  reconnect_count: number
+  connected_at: string | null
+  last_error: string | null
+  last_error_at: string | null
+  retry_in_seconds?: number
+}
+
 export interface CurrentRun {
+  outputs: RunOutput[]
   id: string
   status: string
   attempt: number
@@ -129,7 +143,7 @@ export interface Broadcast {
   recovery_policy: RecoveryPolicy
   current_run: CurrentRun | null
   sources: { role: 'primary' | 'fallback' | 'slate'; priority: number; source_id: string; source: Partial<Source> & { id: string; name: string; type: SourceType } }[]
-  destinations: { enabled: boolean; destination_id: string; destination: Partial<Destination> & { id: string; name: string; platform: DestinationPlatform } }[]
+  destinations: { enabled: boolean; destination_id: string; encoding_profile_id: string | null; destination: Partial<Destination> & { id: string; name: string; platform: DestinationPlatform } }[]
   created_at: string
   updated_at: string
 }
@@ -172,4 +186,16 @@ export interface StatPoint {
   bitrate_kbps: number
   speed: number
   dropped_frames: number
+}
+
+export interface DestinationHistory {
+  run_id: string
+  broadcast_id: string
+  broadcast_name: string
+  status: OutputStatus
+  bytes_sent: number
+  reconnect_count: number
+  last_error: string | null
+  started_at: string
+  ended_at: string | null
 }

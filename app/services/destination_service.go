@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
+
+	"github.com/goravel/framework/support/carbon"
 
 	"streamly/app/facades"
 	"streamly/app/models"
 	"streamly/app/platform"
+	"streamly/internal/ffmpeg"
 	"streamly/internal/security"
 )
 
@@ -162,4 +166,90 @@ func DestinationResource(d *models.Destination) map[string]any {
 		"encoding_profile_id": d.EncodingProfileID, "enabled": d.Enabled, "health_status": d.HealthStatus,
 		"last_error": d.LastError, "last_error_at": d.LastErrorAt, "created_at": d.CreatedAt, "updated_at": d.UpdatedAt,
 	}
+}
+
+// TestResult is the outcome of sending a short test pattern to a destination.
+type TestResult struct {
+	OK         bool   `json:"ok"`
+	Message    string `json:"message"`
+	DurationMs int64  `json:"duration_ms"`
+}
+
+// Test publishes a 5-second 720p test pattern with a tone to the
+// destination. It really goes live on the platform for those seconds.
+func (s *DestinationService) Test(ctx context.Context, id string) (*TestResult, error) {
+	d, err := s.Find(id)
+	if err != nil {
+		return nil, err
+	}
+	u, key, err := s.OutputURL(d)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.p.Policy.CheckURL(ctx, u, "rtmp", "rtmps", "srt"); err != nil {
+		return &TestResult{OK: false, Message: "The server address isn't allowed: " + err.Error()}, nil
+	}
+	format := "flv"
+	if strings.HasPrefix(u, "srt://") {
+		format = "mpegts"
+	}
+	args := []string{"-hide_banner", "-nostdin", "-loglevel", "error",
+		"-re", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30",
+		"-re", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+		"-t", "5", "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-b:v", "1500k", "-maxrate", "1500k",
+		"-bufsize", "3000k", "-g", "60", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
+		"-f", format, u}
+	cctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, stderr, runErr := ffmpeg.ExecRunner{}.Run(cctx, nil, s.p.FFmpegPath, args...)
+	res := &TestResult{OK: runErr == nil, DurationMs: time.Since(start).Milliseconds()}
+	now := carbon.NewDateTime(carbon.Now())
+	if runErr == nil {
+		res.Message = "Sent a 5-second test pattern successfully."
+		_, _ = facades.Orm().Query().Model(&models.Destination{}).Where("id", id).Update(map[string]any{"health_status": "healthy"})
+	} else {
+		msg := strings.TrimSpace(string(stderr))
+		if lines := strings.Split(msg, "\n"); len(lines) > 0 {
+			msg = lines[len(lines)-1]
+		}
+		if msg == "" {
+			msg = runErr.Error()
+		}
+		res.Message = ffmpeg.NewClassifier(key, u).Redact(msg)
+		_, _ = facades.Orm().Query().Model(&models.Destination{}).Where("id", id).
+			Update(map[string]any{"health_status": "unreachable", "last_error": res.Message, "last_error_at": now})
+	}
+	return res, nil
+}
+
+// HistoryEntry is one run that used a destination.
+type HistoryEntry struct {
+	RunID          string  `json:"run_id"`
+	BroadcastID    string  `json:"broadcast_id"`
+	BroadcastName  string  `json:"broadcast_name"`
+	Status         string  `json:"status"`
+	BytesSent      int64   `json:"bytes_sent"`
+	ReconnectCount int     `json:"reconnect_count"`
+	LastError      *string `json:"last_error"`
+	StartedAt      string  `json:"started_at"`
+	EndedAt        *string `json:"ended_at"`
+}
+
+// History lists the destination's most recent runs, newest first.
+func (s *DestinationService) History(id string, limit int) ([]HistoryEntry, error) {
+	var rows []HistoryEntry
+	err := facades.Orm().Query().Raw(`
+		SELECT o.run_id, r.broadcast_id, b.name AS broadcast_name, o.status, o.bytes_sent, o.reconnect_count, o.last_error,
+		       to_char(r.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS started_at,
+		       to_char(r.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS ended_at
+		FROM broadcast_run_outputs o
+		JOIN broadcast_runs r ON r.id = o.run_id
+		JOIN broadcasts b ON b.id = r.broadcast_id
+		WHERE o.destination_id = ?
+		ORDER BY r.started_at DESC LIMIT ?`, id, limit).Scan(&rows)
+	if rows == nil {
+		rows = []HistoryEntry{}
+	}
+	return rows, err
 }

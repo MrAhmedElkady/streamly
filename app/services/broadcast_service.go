@@ -22,14 +22,16 @@ import (
 
 // BroadcastInput is the create/update payload.
 type BroadcastInput struct {
-	Name              string                 `json:"name"`
-	Description       string                 `json:"description"`
-	EncodingProfileID string                 `json:"encoding_profile_id"`
-	PrimarySourceID   string                 `json:"primary_source_id"`
-	FallbackSourceIDs []string               `json:"fallback_source_ids"`
-	DestinationIDs    []string               `json:"destination_ids"`
-	OutputStrategy    string                 `json:"output_strategy"`
-	RecoveryPolicy    *models.RecoveryPolicy `json:"recovery_policy"`
+	Name              string   `json:"name"`
+	Description       string   `json:"description"`
+	EncodingProfileID string   `json:"encoding_profile_id"`
+	PrimarySourceID   string   `json:"primary_source_id"`
+	FallbackSourceIDs []string `json:"fallback_source_ids"`
+	DestinationIDs    []string `json:"destination_ids"`
+	// DestinationProfiles optionally overrides the output profile per destination.
+	DestinationProfiles map[string]string      `json:"destination_profiles"`
+	OutputStrategy      string                 `json:"output_strategy"`
+	RecoveryPolicy      *models.RecoveryPolicy `json:"recovery_policy"`
 }
 
 // BroadcastService owns the broadcast lifecycle on this node. It is also the
@@ -140,6 +142,28 @@ func (s *BroadcastService) validate(in *BroadcastInput) error {
 			return fieldError("destination_ids", "One of the chosen destinations doesn't exist.")
 		}
 	}
+	for did, pid := range in.DestinationProfiles {
+		if pid == "" {
+			continue
+		}
+		if !seen[did] {
+			return fieldError("destination_profiles", "Profile overrides must refer to chosen destinations.")
+		}
+		if ok, _ := facades.Orm().Query().Model(&models.EncodingProfile{}).Where("id", pid).Exists(); !ok {
+			return fieldError("destination_profiles", "One of the chosen output profiles doesn't exist.")
+		}
+	}
+	if len(in.DestinationProfiles) > 0 {
+		groups := map[string]bool{in.EncodingProfileID: true}
+		for _, pid := range in.DestinationProfiles {
+			if pid != "" {
+				groups[pid] = true
+			}
+		}
+		if len(groups) > 3 {
+			return fieldError("destination_profiles", "Use at most 3 different output profiles per broadcast; each one is a separate encoder.")
+		}
+	}
 	if in.RecoveryPolicy != nil {
 		rp := in.RecoveryPolicy
 		if rp.MaxAttempts < 0 || rp.MaxAttempts > 1000 || rp.InitialBackoffSecs < 1 || rp.InitialBackoffSecs > 600 ||
@@ -226,8 +250,12 @@ func (s *BroadcastService) replaceLinks(tx orm.Query, id string, in BroadcastInp
 		}
 	}
 	for i, did := range in.DestinationIDs {
-		if _, err := tx.Exec(`INSERT INTO broadcast_destinations (id, broadcast_id, destination_id, enabled, sort) VALUES (?, ?, ?, true, ?)`,
-			models.NewID(), id, did, i); err != nil {
+		var profile *string
+		if pid := in.DestinationProfiles[did]; pid != "" {
+			profile = &pid
+		}
+		if _, err := tx.Exec(`INSERT INTO broadcast_destinations (id, broadcast_id, destination_id, enabled, encoding_profile_id, sort) VALUES (?, ?, ?, true, ?, ?)`,
+			models.NewID(), id, did, profile, i); err != nil {
 			return err
 		}
 	}
@@ -275,8 +303,12 @@ func (s *BroadcastService) Duplicate(id, userID string) (*models.Broadcast, erro
 			in.FallbackSourceIDs = append(in.FallbackSourceIDs, bs.SourceID)
 		}
 	}
+	in.DestinationProfiles = map[string]string{}
 	for _, bd := range b.Destinations {
 		in.DestinationIDs = append(in.DestinationIDs, bd.DestinationID)
+		if bd.EncodingProfileID != nil {
+			in.DestinationProfiles[bd.DestinationID] = *bd.EncodingProfileID
+		}
 	}
 	return s.Create(in, userID)
 }
@@ -346,6 +378,14 @@ func (s *BroadcastService) start(id, trigger, userID string, attempt int) (*mode
 			}
 			return err
 		}
+		for _, bd := range b.Destinations {
+			if bd.Enabled && bd.Destination != nil && bd.Destination.Enabled {
+				if _, err := tx.Exec(`INSERT INTO broadcast_run_outputs (id, run_id, destination_id, status) VALUES (?, ?, ?, 'connecting')`,
+					models.NewID(), run.ID, bd.DestinationID); err != nil {
+					return err
+				}
+			}
+		}
 		if _, err := tx.Model(&models.Broadcast{}).Where("id", id).Update("status", string(broadcast.Starting)); err != nil {
 			return err
 		}
@@ -406,6 +446,21 @@ func (s *BroadcastService) pickSource(b *models.Broadcast, attempt int) *models.
 	return all[((attempt-1)/2)%len(all)]
 }
 
+// effectiveProfileID: per-broadcast override, then the destination's own
+// profile, then the broadcast's.
+func effectiveProfileID(b *models.Broadcast, bd *models.BroadcastDestination) string {
+	if bd.EncodingProfileID != nil && *bd.EncodingProfileID != "" {
+		return *bd.EncodingProfileID
+	}
+	if bd.Destination != nil && bd.Destination.EncodingProfileID != nil && *bd.Destination.EncodingProfileID != "" {
+		return *bd.Destination.EncodingProfileID
+	}
+	return b.EncodingProfileID
+}
+
+// buildSpec plans the run: destinations are grouped by output profile, each
+// group is encoded once, and a group with several destinations is fanned out
+// (or uses tee when the broadcast asks for it).
 func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, runID string) (broadcast.RunSpec, error) {
 	input, err := s.sources.Input(src)
 	if err != nil {
@@ -417,7 +472,13 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 			return broadcast.RunSpec{}, fmt.Errorf("source address not allowed: %w", err)
 		}
 	}
-	var outputs []ffmpeg.OutputSpec
+
+	type target struct {
+		id, label, url string
+		format         ffmpeg.OutputFormat
+	}
+	groups := map[string][]target{}
+	var order []string
 	for _, bd := range b.Destinations {
 		if !bd.Enabled || bd.Destination == nil || !bd.Destination.Enabled {
 			continue
@@ -437,21 +498,99 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 		if strings.HasPrefix(u, "srt://") {
 			format = ffmpeg.FormatMPEGTS
 		}
-		outputs = append(outputs, ffmpeg.OutputSpec{ID: bd.DestinationID, URL: u, Format: format})
+		pid := effectiveProfileID(b, bd)
+		if _, ok := groups[pid]; !ok {
+			order = append(order, pid)
+		}
+		groups[pid] = append(groups[pid], target{id: bd.DestinationID, label: bd.Destination.Name, url: u, format: format})
+	}
+
+	var profiles []models.EncodingProfile
+	if err := facades.Orm().Query().Where("id IN ?", order).Find(&profiles); err != nil {
+		return broadcast.RunSpec{}, err
+	}
+	byID := map[string]*models.EncodingProfile{}
+	for i := range profiles {
+		byID[profiles[i].ID] = &profiles[i]
+	}
+
+	spec := broadcast.RunSpec{RunID: runID, BroadcastID: b.ID, Secrets: secrets}
+	for _, pid := range order {
+		prof, ok := byID[pid]
+		if !ok {
+			return broadcast.RunSpec{}, fmt.Errorf("encoding profile %s no longer exists", pid)
+		}
+		targets := groups[pid]
+		g := broadcast.GroupSpec{Key: prof.Name, Pipeline: ffmpeg.PipelineSpec{Input: input, Profile: prof.Spec()}}
+		fan := b.OutputStrategy == "fanout" || (b.OutputStrategy == "auto" && len(targets) > 1)
+		switch {
+		case fan:
+			for _, t := range targets {
+				g.Pushers = append(g.Pushers, broadcast.PusherSpec{DestinationID: t.id, Label: t.label, URL: t.url, Format: t.format})
+			}
+		default:
+			for _, t := range targets {
+				g.Pipeline.Outputs = append(g.Pipeline.Outputs, ffmpeg.OutputSpec{ID: t.id, URL: t.url, Format: t.format})
+			}
+			g.Pipeline.Strategy = ffmpeg.StrategySingle
+			if len(targets) > 1 {
+				g.Pipeline.Strategy = ffmpeg.StrategyTee
+			}
+		}
+		spec.Groups = append(spec.Groups, g)
+	}
+	if len(spec.Groups) == 0 {
+		return broadcast.RunSpec{}, &ConflictError{Message: "Enable at least one destination before starting."}
 	}
 	env, err := s.p.FFmpegEnv()
 	if err != nil {
 		return broadcast.RunSpec{}, err
 	}
-	strategy := ffmpeg.StrategySingle
-	if len(outputs) > 1 {
-		// Phase 3: tee for multiple outputs; the Go fan-out arrives in Phase 4.
-		strategy = ffmpeg.StrategyTee
+	spec.Env = env
+	return spec, nil
+}
+
+// RunOutput records a destination's state within a run and updates the
+// destination's health.
+func (s *BroadcastService) RunOutput(runID, broadcastID string, u broadcast.OutputUpdate) {
+	now := carbon.NewDateTime(carbon.Now())
+	update := map[string]any{"status": string(u.Status), "reconnect_count": u.Reconnects}
+	if u.BytesSent > 0 {
+		update["bytes_sent"] = u.BytesSent
 	}
-	return broadcast.RunSpec{
-		RunID: runID, BroadcastID: b.ID, Env: env, Secrets: secrets,
-		Pipeline: ffmpeg.PipelineSpec{Input: input, Profile: b.EncodingProfile.Spec(), Outputs: outputs, Strategy: strategy},
-	}, nil
+	if u.Error != "" {
+		update["last_error"], update["last_error_at"] = truncate(u.Error, 1000), now
+	}
+	q := facades.Orm().Query()
+	if _, err := q.Model(&models.BroadcastRunOutput{}).Where("run_id", runID).Where("destination_id", u.DestinationID).Update(update); err != nil {
+		s.p.Logger.Warn("update run output", "run_id", runID, "error", err)
+	}
+	if u.Status == broadcast.OutputLive {
+		_, _ = q.Exec(`UPDATE broadcast_run_outputs SET connected_at = COALESCE(connected_at, now()) WHERE run_id = ? AND destination_id = ?`, runID, u.DestinationID)
+	}
+	health := map[broadcast.OutputStatus]string{broadcast.OutputLive: "healthy", broadcast.OutputReconnecting: "degraded"}[u.Status]
+	if health != "" {
+		dest := map[string]any{"health_status": health}
+		if u.Error != "" {
+			dest["last_error"], dest["last_error_at"] = truncate(u.Error, 1000), now
+		}
+		_, _ = q.Model(&models.Destination{}).Where("id", u.DestinationID).Update(dest)
+	}
+	s.p.Hub.Publish("broadcast:"+broadcastID, "run.output", map[string]any{"run_id": runID, "output": u}, false)
+}
+
+// closeOutputs finalizes every destination of a run when it ends.
+func (s *BroadcastService) closeOutputs(runID string, failed bool, errMsg string) {
+	status := "stopped"
+	if failed {
+		status = "failed"
+	}
+	if failed && errMsg != "" {
+		_, _ = facades.Orm().Query().Exec(`UPDATE broadcast_run_outputs SET status = ?, last_error = COALESCE(last_error, ?), last_error_at = COALESCE(last_error_at, now())
+			WHERE run_id = ? AND status <> 'stopped'`, status, truncate(errMsg, 1000), runID)
+	} else {
+		_, _ = facades.Orm().Query().Exec(`UPDATE broadcast_run_outputs SET status = ? WHERE run_id = ? AND status NOT IN ('stopped', 'failed')`, status, runID)
+	}
 }
 
 // Stop ends the active run (or cancels a pending recovery).
@@ -726,6 +865,7 @@ func (s *BroadcastService) finishRun(runID, broadcastID string, outcome broadcas
 		s.p.Logger.Error("finish run", "run_id", runID, "error", err)
 		return
 	}
+	s.closeOutputs(runID, outcome == broadcast.Failed, errMsg)
 	s.publishStatus(broadcastID, string(next), &models.BroadcastRun{Model: models.Model{ID: runID}, Status: runFinal})
 
 	if next == broadcast.Reconnecting {

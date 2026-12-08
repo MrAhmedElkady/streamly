@@ -6,7 +6,7 @@ import type { Broadcast } from '@/types/api'
 import { isActive, useBroadcastAction } from './api'
 
 /** Start / Stop / Restart, shown according to the broadcast's state. */
-export function BroadcastControls({ broadcast, size = 'default' }: { broadcast: Pick<Broadcast, 'id' | 'name' | 'status'>; size?: 'default' | 'sm' }) {
+export function BroadcastControls({ broadcast, size = 'default', compact = false }: { broadcast: Pick<Broadcast, 'id' | 'name' | 'status'>; size?: 'default' | 'sm'; compact?: boolean }) {
   const canControl = useCan('broadcasts.control')
   const action = useBroadcastAction()
   if (!canControl) return null
@@ -23,7 +23,7 @@ export function BroadcastControls({ broadcast, size = 'default' }: { broadcast: 
   if (isActive(broadcast.status)) {
     return (
       <div className="flex items-center gap-2">
-        <Button size={size} variant="outline" disabled={busy} onClick={() => run('restart')}><RotateCcw /> Restart</Button>
+        {!compact && <Button size={size} variant="outline" disabled={busy} onClick={() => run('restart')}><RotateCcw /> Restart</Button>}
         <Button size={size} variant="destructive" disabled={busy} onClick={() => run('stop')}><Square className="fill-current" /> Stop</Button>
       </div>
     )

@@ -1,4 +1,4 @@
-import { Copy, MoreHorizontal, Plus, Radio } from 'lucide-react'
+import { Copy, MoreHorizontal, Plus, Radio, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
@@ -93,12 +93,17 @@ function BroadcastTable({ broadcasts, canManage }: { broadcasts: Broadcast[]; ca
                 <td className="tabular hidden px-4 text-right sm:table-cell">{b.status === 'live' && liveAt ? formatDuration(now - liveAt) : '—'}</td>
                 <td className="px-3">
                   <div className="flex items-center justify-end gap-1">
-                    <BroadcastControls broadcast={b} size="sm" />
+                    <BroadcastControls broadcast={b} size="sm" compact />
                     {canManage && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={`More actions for ${b.name}`}><MoreHorizontal /></Button></DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem onSelect={() => navigate(`/broadcasts/${b.id}`)}>Open</DropdownMenuItem>
+                          {isActive(b.status) && b.status !== 'stopping' && (
+                            <DropdownMenuItem onSelect={() => action.mutate({ id: b.id, action: 'restart' }, {
+                              onSuccess: () => toast.success(`Restarting ${b.name}`), onError: (e) => toast.error(e.message),
+                            })}><RotateCcw /> Restart</DropdownMenuItem>
+                          )}
                           <DropdownMenuItem onSelect={() => action.mutate({ id: b.id, action: 'duplicate' }, {
                             onSuccess: () => toast.success(`Duplicated ${b.name}`), onError: (e) => toast.error(e.message),
                           })}><Copy /> Duplicate</DropdownMenuItem>

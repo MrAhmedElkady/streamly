@@ -275,6 +275,12 @@ are two strategies:
 | Per-destination stats | Limited | Bytes, uptime, reconnects per destination |
 
 `tee` remains available for single-destination or resource-constrained nodes.
+
+Implemented (Phase 4): the encoder writes to an `os.Pipe` read in 188-byte-aligned
+64 KiB chunks; each destination has a bounded queue (128 chunks ≈ 8 MiB). A full queue
+means the destination is too slow, and its pusher is killed and restarted rather than
+slowing the encoder. A restarting pusher drops stale queued data so it rejoins near
+live. Pusher backoff runs from 2 s up to 30 s and resets after a successful connection.
 Different profiles become separate encoder groups that share decoded input via
 `split` in one filter graph when they are on the same node.
 

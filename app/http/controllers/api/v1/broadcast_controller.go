@@ -21,12 +21,23 @@ func NewBroadcastController() *BroadcastController {
 }
 
 type activeRun struct {
+	Outputs []runOutput      `json:"outputs"`
 	ID      string           `json:"id"`
 	Status  string           `json:"status"`
 	Attempt int              `json:"attempt"`
 	Started any              `json:"started_at"`
 	LiveAt  any              `json:"live_at"`
 	Live    *liveRunSnapshot `json:"live,omitempty"`
+}
+
+type runOutput struct {
+	DestinationID  string `json:"destination_id"`
+	Status         string `json:"status"`
+	BytesSent      int64  `json:"bytes_sent"`
+	ReconnectCount int    `json:"reconnect_count"`
+	ConnectedAt    any    `json:"connected_at"`
+	LastError      any    `json:"last_error"`
+	LastErrorAt    any    `json:"last_error_at"`
 }
 
 type liveRunSnapshot struct {
@@ -42,7 +53,22 @@ func (c *BroadcastController) currentRun(broadcastID string) *activeRun {
 		return nil
 	}
 	out := &activeRun{ID: run.ID, Status: run.Status, Attempt: run.Attempt, Started: run.StartedAt, LiveAt: run.LiveAt}
-	if snap, ok := platform.Get().Engine().Snapshot(run.ID); ok && !snap.Exited {
+	var outputs []models.BroadcastRunOutput
+	_ = facades.Orm().Query().Where("run_id", run.ID).Find(&outputs)
+	snap, live := platform.Get().Engine().Snapshot(run.ID)
+	live = live && !snap.Exited
+	out.Outputs = make([]runOutput, 0, len(outputs))
+	for _, o := range outputs {
+		ro := runOutput{DestinationID: o.DestinationID, Status: o.Status, BytesSent: o.BytesSent, ReconnectCount: o.ReconnectCount,
+			ConnectedAt: o.ConnectedAt, LastError: o.LastError, LastErrorAt: o.LastErrorAt}
+		if live {
+			if u, ok := snap.Outputs[o.DestinationID]; ok && u.BytesSent > ro.BytesSent {
+				ro.BytesSent = u.BytesSent
+			}
+		}
+		out.Outputs = append(out.Outputs, ro)
+	}
+	if live {
 		out.Live = &liveRunSnapshot{PID: snap.PID, Progress: snap.Progress}
 	}
 	return out
@@ -76,7 +102,7 @@ func (c *BroadcastController) resource(b *models.Broadcast, detailed bool) map[s
 		if bd.Destination == nil {
 			continue
 		}
-		entry := map[string]any{"enabled": bd.Enabled, "destination_id": bd.DestinationID}
+		entry := map[string]any{"enabled": bd.Enabled, "destination_id": bd.DestinationID, "encoding_profile_id": bd.EncodingProfileID}
 		if detailed {
 			entry["destination"] = services.DestinationResource(bd.Destination)
 		} else {

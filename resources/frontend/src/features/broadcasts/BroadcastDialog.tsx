@@ -28,6 +28,8 @@ const schema = z.object({
   primary_source_id: z.string().min(1, 'Choose a source.'),
   fallback_source_ids: z.array(z.string()).max(5, 'Use at most 5 fallback sources.'),
   destination_ids: z.array(z.string()).min(1, 'Choose at least one destination.').max(20),
+  destination_profiles: z.record(z.string(), z.string()),
+  output_strategy: z.enum(['auto', 'tee', 'fanout']),
   recovery_enabled: z.boolean(),
   max_attempts: z.coerce.number<number>().int().min(0).max(1000),
   use_fallback_source: z.boolean(),
@@ -54,6 +56,8 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
       primary_source_id: broadcast?.sources.find((s) => s.role === 'primary')?.source_id ?? '',
       fallback_source_ids: broadcast?.sources.filter((s) => s.role === 'fallback').map((s) => s.source_id) ?? [],
       destination_ids: broadcast?.destinations.map((d) => d.destination_id) ?? [],
+      destination_profiles: Object.fromEntries((broadcast?.destinations ?? []).filter((d) => d.encoding_profile_id).map((d) => [d.destination_id, d.encoding_profile_id as string])),
+      output_strategy: broadcast?.output_strategy ?? 'auto',
       recovery_enabled: broadcast?.recovery_policy.enabled ?? true,
       max_attempts: broadcast?.recovery_policy.max_attempts ?? 10,
       use_fallback_source: broadcast?.recovery_policy.use_fallback_source ?? true,
@@ -67,6 +71,8 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
         name: v.name, description: v.description, encoding_profile_id: v.encoding_profile_id,
         primary_source_id: v.primary_source_id, fallback_source_ids: v.fallback_source_ids.filter((id) => id !== v.primary_source_id),
         destination_ids: v.destination_ids,
+        destination_profiles: Object.fromEntries(Object.entries(v.destination_profiles).filter(([id, p]) => p && v.destination_ids.includes(id))),
+        output_strategy: v.output_strategy,
         recovery_policy: {
           initial_backoff_secs: base.initial_backoff_secs, max_backoff_secs: base.max_backoff_secs, reset_after_secs: base.reset_after_secs,
           enabled: v.recovery_enabled, max_attempts: v.max_attempts, use_fallback_source: v.use_fallback_source,
@@ -157,21 +163,38 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
             <legend className="text-sm font-medium">Destinations</legend>
             <Controller control={form.control} name="destination_ids" render={({ field }) => (
               <div className="divide-y divide-border rounded-md border border-border">
-                {destinations.data?.map((d) => (
-                  <label key={d.id} className="flex items-center gap-3 px-3 py-2 text-sm">
-                    <Checkbox
-                      checked={field.value?.includes(d.id)}
-                      onCheckedChange={(c) => field.onChange(c ? [...(field.value ?? []), d.id] : field.value.filter((x) => x !== d.id))}
-                    />
-                    <span className="flex-1 truncate">{d.name}</span>
-                    <span className="text-xs text-muted-foreground">{platformLabel(d.platform)}</span>
-                    {!d.enabled && <span className="text-xs text-status-warn">Disabled</span>}
-                  </label>
-                ))}
+                {destinations.data?.map((d) => {
+                  const checked = field.value?.includes(d.id)
+                  return (
+                    <div key={d.id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
+                      <label className="flex min-w-0 flex-1 items-center gap-3">
+                        <Checkbox
+                          checked={checked}
+                          onCheckedChange={(c) => field.onChange(c ? [...(field.value ?? []), d.id] : field.value.filter((x) => x !== d.id))}
+                        />
+                        <span className="truncate">{d.name}</span>
+                        <span className="text-xs text-muted-foreground">{platformLabel(d.platform)}</span>
+                        {!d.enabled && <span className="text-xs text-status-warn">Disabled</span>}
+                      </label>
+                      {checked && (
+                        <Controller control={form.control} name="destination_profiles" render={({ field: pf }) => (
+                          <Select value={pf.value?.[d.id] || 'inherit'} onValueChange={(v) => pf.onChange({ ...pf.value, [d.id]: v === 'inherit' ? '' : v })}>
+                            <SelectTrigger size="sm" className="h-7 w-52 text-xs" aria-label={`Output profile for ${d.name}`}><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="inherit">Same as broadcast</SelectItem>
+                              {profiles.data?.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                        )} />
+                      )}
+                    </div>
+                  )
+                })}
                 {destinations.data?.length === 0 && <p className="px-3 py-2 text-sm text-muted-foreground">No destinations yet.</p>}
               </div>
             )} />
-            <FieldError message={errors.destination_ids?.message} />
+            <FieldError message={errors.destination_ids?.message ?? (errors.destination_profiles as { message?: string } | undefined)?.message} />
+            <p className="text-xs text-muted-foreground">Destinations with the same profile share one encoder. Each extra profile adds an encoder and its CPU cost.</p>
           </fieldset>
 
           <fieldset className="space-y-2">
@@ -185,6 +208,24 @@ export function BroadcastDialog({ open, onOpenChange, broadcast }: { open: boole
               </Select>
             )} />
             <p className="text-xs text-muted-foreground">Passthrough sends the source as-is: lowest CPU, but the source must already be H.264/AAC.</p>
+            <div className="space-y-1.5 pt-2">
+              <Label>When there are several destinations</Label>
+              <Controller control={form.control} name="output_strategy" render={({ field }) => (
+                <Select value={field.value} onValueChange={field.onChange}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">Keep each destination independent (recommended)</SelectItem>
+                    <SelectItem value="tee">Single process, lowest overhead</SelectItem>
+                    <SelectItem value="fanout">Always independent, even for one destination</SelectItem>
+                  </SelectContent>
+                </Select>
+              )} />
+              <p className="text-xs text-muted-foreground">
+                {form.watch('output_strategy') === 'tee'
+                  ? 'All destinations share one process. A destination that drops stays down until the broadcast restarts.'
+                  : 'Each destination has its own connection. One that drops reconnects by itself while the others keep going.'}
+              </p>
+            </div>
           </fieldset>
 
           <fieldset className="space-y-3 rounded-md border border-border p-4">

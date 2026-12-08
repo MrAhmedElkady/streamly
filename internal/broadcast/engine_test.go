@@ -19,6 +19,7 @@ type recorder struct {
 	live     []string
 	progress []ffmpeg.Progress
 	logs     []ffmpeg.LogLine
+	outputs  []OutputUpdate
 	exits    chan ExitReport
 }
 
@@ -64,11 +65,11 @@ func testProfile() ffmpeg.EncodingProfile {
 func spec(runID, file string, loop bool) RunSpec {
 	return RunSpec{
 		RunID: runID, BroadcastID: "b-" + runID,
-		Pipeline: ffmpeg.PipelineSpec{
+		Groups: []GroupSpec{{Key: "test", Pipeline: ffmpeg.PipelineSpec{
 			Input:   ffmpeg.InputSpec{Type: ffmpeg.InputFile, URL: file, Loop: loop, HasAudio: true, HasVideo: true},
 			Profile: testProfile(),
 			Outputs: []ffmpeg.OutputSpec{{ID: "null", URL: "pipe:1", Format: ffmpeg.FormatMPEGTS}},
-		},
+		}}},
 		Env:     os.Environ(),
 		Secrets: []string{"super-secret-key"},
 	}
@@ -145,6 +146,7 @@ func TestEngineReportsFailureWithRedactedError(t *testing.T) {
 	e, err := NewEngine(Config{}, rec)
 	require.NoError(t, err)
 	s := spec("run-fail", "/nonexistent/super-secret-key.mp4", false)
+	s.Groups[0].Pipeline.Input.URL = "/nonexistent/super-secret-key.mp4"
 	_, err = e.Start(s)
 	require.NoError(t, err)
 	select {
@@ -176,4 +178,21 @@ func TestBackoff(t *testing.T) {
 		got := Backoff(attempt, 2*time.Second, 60*time.Second)
 		assert.InDelta(t, float64(want), float64(got), float64(want)*0.2+1, "attempt %d", attempt)
 	}
+}
+
+func (r *recorder) RunOutput(_, _ string, u OutputUpdate) {
+	r.mu.Lock()
+	r.outputs = append(r.outputs, u)
+	r.mu.Unlock()
+}
+
+func (r *recorder) lastOutput(dest string) (OutputUpdate, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := len(r.outputs) - 1; i >= 0; i-- {
+		if r.outputs[i].DestinationID == dest {
+			return r.outputs[i], true
+		}
+	}
+	return OutputUpdate{}, false
 }

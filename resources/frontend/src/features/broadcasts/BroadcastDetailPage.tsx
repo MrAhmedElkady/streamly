@@ -8,7 +8,6 @@ import { StatusDot } from '@/components/StatusDot'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCan } from '@/features/auth/api'
-import { platformLabel } from '@/features/destinations/api'
 import { useNow } from '@/hooks/use-realtime'
 import { ApiError } from '@/lib/api'
 import { formatBitrate, formatBytes, formatDuration, timeAgo, timeMs, parseTime } from '@/lib/format'
@@ -19,6 +18,7 @@ import { isActive, useBroadcast, useBroadcastAction, useBroadcastEvents, useBroa
 import { BroadcastControls } from './BroadcastActions'
 import { BroadcastDialog } from './BroadcastDialog'
 import { BitrateChart, type BitratePoint } from './BitrateChart'
+import { DestinationOutputs } from './DestinationOutputs'
 import { LogTerminal } from './LogTerminal'
 
 const LIVE_WINDOW = 600 // points kept from the socket (~10 minutes at 1/s)
@@ -77,6 +77,7 @@ export function BroadcastDetailPage() {
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
           <div className="min-w-0 space-y-6">
             <LiveMetrics broadcast={b} livePoints={livePoints} onRunChange={() => setLivePoints([])} />
+            <DestinationOutputs broadcast={b} />
             <div className="h-[28rem]"><LogTerminal broadcastId={b.id} /></div>
             <RunHistory broadcastId={b.id} />
           </div>
@@ -153,15 +154,6 @@ function ConfigSummary({ broadcast: b }: { broadcast: Broadcast }) {
           <dd className="truncate text-xs text-muted-foreground">{primary?.source.url || primary?.source.file_path}</dd>
           {v && <dd className="tabular text-xs text-muted-foreground">{v.width}×{v.height}, {v.fps} fps, {v.codec}</dd>}
           {fallbacks.length > 0 && <dd className="mt-1 text-xs text-muted-foreground">Fallbacks: {fallbacks.map((f) => f.source.name).join(', ')}</dd>}
-        </div>
-        <div>
-          <dt className="text-xs text-muted-foreground">Destinations</dt>
-          {b.destinations.map((d) => (
-            <dd key={d.destination_id} className="flex items-center justify-between gap-2">
-              <span className="truncate">{d.destination.name}</span>
-              <span className="shrink-0 text-xs text-muted-foreground">{platformLabel(d.destination.platform)}</span>
-            </dd>
-          ))}
         </div>
         <div>
           <dt className="text-xs text-muted-foreground">Output profile</dt>

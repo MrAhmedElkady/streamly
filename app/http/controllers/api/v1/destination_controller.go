@@ -1,6 +1,9 @@
 package v1
 
 import (
+	"context"
+	"time"
+
 	"github.com/goravel/framework/contracts/http"
 
 	"streamly/app/facades"
@@ -68,4 +71,23 @@ func (c *DestinationController) Destroy(ctx http.Context) http.Response {
 		return fail(ctx, err)
 	}
 	return api.Data(ctx, http.StatusOK, http.Json{"deleted": true})
+}
+
+// Test sends a 5-second test pattern to the destination (it really publishes).
+func (c *DestinationController) Test(ctx http.Context) http.Response {
+	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 40*time.Second)
+	defer cancel()
+	res, err := c.svc.Test(tctx, ctx.Request().Route("id"))
+	if err != nil {
+		return fail(ctx, err)
+	}
+	return api.Data(ctx, http.StatusOK, res)
+}
+
+func (c *DestinationController) History(ctx http.Context) http.Response {
+	rows, err := c.svc.History(ctx.Request().Route("id"), 30)
+	if err != nil {
+		return fail(ctx, err)
+	}
+	return api.List(ctx, rows, nil)
 }

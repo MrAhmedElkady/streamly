@@ -333,3 +333,22 @@ func validateOutput(o OutputSpec, s Strategy) error {
 	}
 	return nil
 }
+
+// BuildPushArgs returns arguments for a copy-only push process that reads
+// MPEG-TS on stdin and sends it to one destination (fan-out strategy).
+func BuildPushArgs(url string, format OutputFormat, progressFD int) ([]string, error) {
+	if err := validateOutput(OutputSpec{URL: url, Format: format}, StrategyTee); err != nil {
+		return nil, err
+	}
+	args := []string{"-hide_banner", "-nostdin", "-loglevel", "level+info", "-nostats"}
+	if progressFD > 0 {
+		args = append(args, "-progress", "pipe:"+strconv.Itoa(progressFD), "-stats_period", "1")
+	}
+	// Input options: tolerate joining mid-stream; generate timestamps if needed.
+	args = append(args, "-protocol_whitelist", "pipe", "-fflags", "+genpts+discardcorrupt", "-f", "mpegts", "-i", "pipe:0",
+		"-map", "0", "-c", "copy", "-f", string(format))
+	if format == FormatFLV {
+		args = append(args, "-flvflags", "no_duration_filesize")
+	}
+	return append(args, url), nil
+}

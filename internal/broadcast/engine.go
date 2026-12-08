@@ -15,56 +15,103 @@ import (
 )
 
 // RunSpec is everything the engine needs to run one broadcast attempt.
+//
+// A run has one or more encoder groups (one per distinct output profile).
+// A group either writes its outputs directly (single/tee) or, when it has
+// Pushers, writes MPEG-TS to a pipe that the engine fans out to one
+// copy-only push process per destination ("fan-out"). Pushers reconnect on
+// their own; a failing destination never stops the encoder or the others.
 type RunSpec struct {
 	RunID       string
 	BroadcastID string
-	Pipeline    ffmpeg.PipelineSpec
+	Groups      []GroupSpec
 	Env         []string // base environment (egress proxy already applied)
 	Secrets     []string // redacted from every log line
 }
 
-// ExitReport is delivered once per run when its process ends.
+type GroupSpec struct {
+	Key      string // profile hash or name, used in logs
+	Pipeline ffmpeg.PipelineSpec
+	Pushers  []PusherSpec
+}
+
+type PusherSpec struct {
+	DestinationID string
+	Label         string // shown in log lines
+	URL           string // full ingest URL including the key (secret)
+	Format        ffmpeg.OutputFormat
+}
+
+// OutputStatus is the state of one destination within a run.
+type OutputStatus string
+
+const (
+	OutputConnecting   OutputStatus = "connecting"
+	OutputLive         OutputStatus = "live"
+	OutputReconnecting OutputStatus = "reconnecting"
+	OutputStopped      OutputStatus = "stopped"
+)
+
+// OutputUpdate reports a pusher's state. Sent on every state change and
+// every OutputStatsInterval while live.
+type OutputUpdate struct {
+	DestinationID string       `json:"destination_id"`
+	Status        OutputStatus `json:"status"`
+	BytesSent     int64        `json:"bytes_sent"`
+	Reconnects    int          `json:"reconnects"`
+	Error         string       `json:"error,omitempty"`
+	RetryIn       int          `json:"retry_in_seconds,omitempty"`
+}
+
+// ExitReport is delivered once per run when its encoders end.
 type ExitReport struct {
 	RunID       string
 	BroadcastID string
-	Requested   bool          // ended because Stop was called
-	WentLive    bool          // produced output at some point
-	Uptime      time.Duration // time since it went live (0 if never)
+	Requested   bool
+	WentLive    bool
+	Uptime      time.Duration
 	ExitCode    int
 	Signal      string
-	LastError   string // last error-level log line, redacted
-	SourceEOF   bool   // clean exit while reading a finite source
+	LastError   string
+	SourceEOF   bool
 }
 
 // Hooks receive engine events. Calls come from engine goroutines and must
-// return quickly (persist asynchronously if needed).
+// return quickly.
 type Hooks interface {
 	RunLive(runID, broadcastID string)
-	RunProgress(runID, broadcastID string, p ffmpeg.Progress)  // at most once per ProgressInterval
-	RunLogs(runID, broadcastID string, lines []ffmpeg.LogLine) // batched every LogBatchInterval
+	RunProgress(runID, broadcastID string, p ffmpeg.Progress)
+	RunLogs(runID, broadcastID string, lines []ffmpeg.LogLine)
+	RunOutput(runID, broadcastID string, u OutputUpdate)
 	RunExited(report ExitReport)
 }
 
 // Snapshot is the live view of one run.
 type Snapshot struct {
-	RunID       string          `json:"run_id"`
-	BroadcastID string          `json:"broadcast_id"`
-	PID         int             `json:"pid"`
-	StartedAt   time.Time       `json:"started_at"`
-	LiveAt      *time.Time      `json:"live_at,omitempty"`
-	Progress    ffmpeg.Progress `json:"progress"`
-	Stopping    bool            `json:"stopping"`
-	Exited      bool            `json:"exited"`
+	RunID       string                  `json:"run_id"`
+	BroadcastID string                  `json:"broadcast_id"`
+	PID         int                     `json:"pid"`
+	StartedAt   time.Time               `json:"started_at"`
+	LiveAt      *time.Time              `json:"live_at,omitempty"`
+	Progress    ffmpeg.Progress         `json:"progress"`
+	Outputs     map[string]OutputUpdate `json:"outputs,omitempty"`
+	Stopping    bool                    `json:"stopping"`
+	Exited      bool                    `json:"exited"`
 }
 
 type Config struct {
-	FFmpegPath       string
-	LogDir           string // per-run log files; created if missing
-	StopGrace        time.Duration
-	ProgressInterval time.Duration
-	LogBatchInterval time.Duration
-	LogBufferLines   int
-	RetainExited     time.Duration // keep snapshots/logs of finished runs this long
+	FFmpegPath          string
+	LogDir              string
+	StopGrace           time.Duration
+	ProgressInterval    time.Duration
+	LogBatchInterval    time.Duration
+	LogBufferLines      int
+	RetainExited        time.Duration
+	OutputStatsInterval time.Duration
+	PusherBackoffMax    time.Duration
+	// PusherBufferChunks bounds each destination's queue (64 KiB chunks).
+	// A destination that falls this far behind is restarted.
+	PusherBufferChunks int
 }
 
 var (
@@ -83,22 +130,30 @@ type Engine struct {
 }
 
 type run struct {
+	e          *Engine
 	spec       RunSpec
-	handle     *process.Handle
 	classifier *ffmpeg.Classifier
 	logFile    *os.File
 
 	mu           sync.Mutex
+	encoders     []*encoder
+	pushers      map[string]*pusher
 	startedAt    time.Time
 	liveAt       *time.Time
-	progress     ffmpeg.Progress
 	lastProgress time.Time
 	lastError    string
 	pending      []ffmpeg.LogLine
-	buffer       []ffmpeg.LogLine // ring buffer for the live log view
+	buffer       []ffmpeg.LogLine
 	stopping     bool
 	exited       bool
-	exitedAt     time.Time
+	done         chan struct{}
+}
+
+type encoder struct {
+	group    GroupSpec
+	handle   *process.Handle
+	progress ffmpeg.Progress
+	live     bool
 }
 
 func NewEngine(cfg Config, hooks Hooks) (*Engine, error) {
@@ -120,6 +175,15 @@ func NewEngine(cfg Config, hooks Hooks) (*Engine, error) {
 	if cfg.RetainExited <= 0 {
 		cfg.RetainExited = 10 * time.Minute
 	}
+	if cfg.OutputStatsInterval <= 0 {
+		cfg.OutputStatsInterval = 5 * time.Second
+	}
+	if cfg.PusherBackoffMax <= 0 {
+		cfg.PusherBackoffMax = 30 * time.Second
+	}
+	if cfg.PusherBufferChunks <= 0 {
+		cfg.PusherBufferChunks = 128 // ~8 MiB
+	}
 	if cfg.LogDir != "" {
 		if err := os.MkdirAll(cfg.LogDir, 0o750); err != nil {
 			return nil, err
@@ -128,13 +192,31 @@ func NewEngine(cfg Config, hooks Hooks) (*Engine, error) {
 	return &Engine{cfg: cfg, hooks: hooks, runs: map[string]*run{}}, nil
 }
 
-// Start builds the FFmpeg arguments and launches the process. It returns once
-// the process has started; liveness and exit arrive through Hooks.
+// Start launches every encoder group (and pushers). It returns once the
+// encoders have started; liveness, outputs and exit arrive through Hooks.
 func (e *Engine) Start(spec RunSpec) (process.Identity, error) {
-	spec.Pipeline.ProgressFD = 3
-	args, err := ffmpeg.BuildArgs(spec.Pipeline)
-	if err != nil {
-		return process.Identity{}, err
+	if len(spec.Groups) == 0 {
+		return process.Identity{}, fmt.Errorf("%w: a run needs at least one encoder group", ffmpeg.ErrInvalidSpec)
+	}
+	// Build every command first so an invalid spec starts nothing.
+	args := make([][]string, len(spec.Groups))
+	for i := range spec.Groups {
+		g := &spec.Groups[i]
+		g.Pipeline.ProgressFD = 3
+		if len(g.Pushers) > 0 {
+			g.Pipeline.Outputs = []ffmpeg.OutputSpec{{ID: "fanout", URL: "pipe:1", Format: ffmpeg.FormatMPEGTS}}
+			g.Pipeline.Strategy = ffmpeg.StrategySingle
+			for _, p := range g.Pushers {
+				if _, err := ffmpeg.BuildPushArgs(p.URL, p.Format, 3); err != nil {
+					return process.Identity{}, err
+				}
+			}
+		}
+		a, err := ffmpeg.BuildArgs(g.Pipeline)
+		if err != nil {
+			return process.Identity{}, err
+		}
+		args[i] = a
 	}
 
 	e.mu.Lock()
@@ -148,56 +230,99 @@ func (e *Engine) Start(spec RunSpec) (process.Identity, error) {
 			return process.Identity{}, ErrBroadcastActive
 		}
 	}
-	r := &run{spec: spec, classifier: ffmpeg.NewClassifier(spec.Secrets...), startedAt: time.Now().UTC()}
+	r := &run{e: e, spec: spec, classifier: ffmpeg.NewClassifier(spec.Secrets...), startedAt: time.Now().UTC(),
+		pushers: map[string]*pusher{}, done: make(chan struct{})}
 	e.runs[spec.RunID] = r
 	e.mu.Unlock()
 
 	if e.cfg.LogDir != "" {
 		if f, err := os.OpenFile(e.LogPath(spec.RunID), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640); err == nil {
 			r.logFile = f
-			fmt.Fprintf(f, "# run %s broadcast %s started %s\n# ffmpeg %s\n", spec.RunID, spec.BroadcastID,
-				r.startedAt.Format(time.RFC3339), r.classifier.Redact(strings.Join(args, " ")))
+			fmt.Fprintf(f, "# run %s broadcast %s started %s\n", spec.RunID, spec.BroadcastID, r.startedAt.Format(time.RFC3339))
+			for i, a := range args {
+				fmt.Fprintf(f, "# encoder %d (%s): ffmpeg %s\n", i, spec.Groups[i].Key, r.classifier.Redact(strings.Join(a, " ")))
+			}
 		}
 	}
 
+	var first process.Identity
+	for i := range spec.Groups {
+		enc, err := r.startEncoder(spec.Groups[i], args[i], i)
+		if err != nil {
+			r.abort()
+			e.mu.Lock()
+			delete(e.runs, spec.RunID)
+			e.mu.Unlock()
+			return process.Identity{}, fmt.Errorf("start ffmpeg: %w", err)
+		}
+		if i == 0 {
+			first = enc.handle.Identity
+		}
+	}
+	go r.flushLoop()
+	go r.waitExit()
+	return first, nil
+}
+
+func (r *run) startEncoder(g GroupSpec, args []string, index int) (*encoder, error) {
+	enc := &encoder{group: g}
+	tag := ""
+	if len(r.spec.Groups) > 1 {
+		tag = "[" + g.Key + "] "
+	}
 	var progressLines []string
-	handle, err := process.Start(process.Spec{
-		RunID: spec.RunID,
-		Path:  e.cfg.FFmpegPath,
-		Args:  args,
-		Env:   spec.Env,
-	}, process.Callbacks{
-		OnStderrLine: func(line string) { e.onStderr(r, line) },
+	spec := process.Spec{RunID: r.spec.RunID, Path: r.e.cfg.FFmpegPath, Args: args, Env: r.spec.Env}
+
+	var stdoutR, stdoutW *os.File
+	if len(g.Pushers) > 0 {
+		var err error
+		if stdoutR, stdoutW, err = os.Pipe(); err != nil {
+			return nil, err
+		}
+		spec.Stdout = stdoutW
+	}
+	h, err := process.Start(spec, process.Callbacks{
+		OnStderrLine: func(line string) { r.onStderr(tag, line) },
 		OnProgressLine: func(line string) {
-			// Collect one -progress block, parse it when it ends.
 			progressLines = append(progressLines, line)
 			if strings.HasPrefix(line, "progress=") {
 				block := strings.Join(progressLines, "\n")
 				progressLines = progressLines[:0]
-				_ = ffmpeg.ReadProgress(strings.NewReader(block), func(p ffmpeg.Progress) { e.onProgress(r, p) })
+				_ = ffmpeg.ReadProgress(strings.NewReader(block), func(p ffmpeg.Progress) { r.onEncoderProgress(enc, p) })
 			}
 		},
 	})
-	if err != nil {
-		e.mu.Lock()
-		delete(e.runs, spec.RunID)
-		e.mu.Unlock()
-		if r.logFile != nil {
-			r.logFile.Close()
-		}
-		return process.Identity{}, fmt.Errorf("start ffmpeg: %w", err)
+	if stdoutW != nil {
+		stdoutW.Close() // the child holds its own copy
 	}
+	if err != nil {
+		if stdoutR != nil {
+			stdoutR.Close()
+		}
+		return nil, err
+	}
+	enc.handle = h
+
 	r.mu.Lock()
-	r.handle = handle
+	r.encoders = append(r.encoders, enc)
+	var pushers []*pusher
+	for _, ps := range g.Pushers {
+		p := newPusher(r, ps)
+		r.pushers[ps.DestinationID] = p
+		pushers = append(pushers, p)
+	}
 	r.mu.Unlock()
 
-	go e.flushLoop(r)
-	go e.waitExit(r)
-	return handle.Identity, nil
+	if stdoutR != nil {
+		for _, p := range pushers {
+			go p.loop()
+		}
+		go fanout(stdoutR, pushers)
+	}
+	return enc, nil
 }
 
-// Stop asks a run to stop gracefully. It returns immediately; RunExited fires
-// when the process is gone.
+// Stop asks a run to stop gracefully. RunExited fires when it is gone.
 func (e *Engine) Stop(runID string) error {
 	r := e.get(runID)
 	if r == nil || r.isExited() {
@@ -205,31 +330,34 @@ func (e *Engine) Stop(runID string) error {
 	}
 	r.mu.Lock()
 	r.stopping = true
-	h := r.handle
+	encs := append([]*encoder(nil), r.encoders...)
 	r.mu.Unlock()
-	go func() { _ = h.Stop(context.Background(), e.cfg.StopGrace) }()
+	for _, enc := range encs {
+		go func(h *process.Handle) { _ = h.Stop(context.Background(), e.cfg.StopGrace) }(enc.handle)
+	}
 	return nil
 }
 
 // StopAll stops every active run and waits for them (used on shutdown).
 func (e *Engine) StopAll(ctx context.Context) {
 	e.mu.Lock()
-	var handles []*process.Handle
+	var runs []*run
 	for _, r := range e.runs {
 		if !r.isExited() {
-			r.mu.Lock()
-			r.stopping = true
-			handles = append(handles, r.handle)
-			r.mu.Unlock()
+			runs = append(runs, r)
 		}
 	}
 	e.mu.Unlock()
-	var wg sync.WaitGroup
-	for _, h := range handles {
-		wg.Add(1)
-		go func(h *process.Handle) { defer wg.Done(); _ = h.Stop(ctx, e.cfg.StopGrace) }(h)
+	for _, r := range runs {
+		_ = e.Stop(r.spec.RunID)
 	}
-	wg.Wait()
+	for _, r := range runs {
+		select {
+		case <-r.done:
+		case <-ctx.Done():
+			r.abort()
+		}
+	}
 }
 
 func (e *Engine) Snapshot(runID string) (Snapshot, bool) {
@@ -240,7 +368,6 @@ func (e *Engine) Snapshot(runID string) (Snapshot, bool) {
 	return r.snapshot(), true
 }
 
-// Active lists runs whose process is still running.
 func (e *Engine) Active() []Snapshot {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -253,13 +380,11 @@ func (e *Engine) Active() []Snapshot {
 	return out
 }
 
-// IsTracked reports whether the engine owns a live process for runID.
 func (e *Engine) IsTracked(runID string) bool {
 	r := e.get(runID)
 	return r != nil && !r.isExited()
 }
 
-// Logs returns the buffered log lines of a run (newest last).
 func (e *Engine) Logs(runID string) []ffmpeg.LogLine {
 	r := e.get(runID)
 	if r == nil {
@@ -280,19 +405,25 @@ func (e *Engine) get(runID string) *run {
 	return e.runs[runID]
 }
 
-func (e *Engine) onStderr(r *run, raw string) {
+// ---------------------------------------------------------------- run internals
+
+func (r *run) onStderr(tag, raw string) {
 	if strings.TrimSpace(raw) == "" {
 		return
 	}
 	line := r.classifier.Classify(raw)
+	line.Message = tag + line.Message
 	r.mu.Lock()
-	if line.Level == ffmpeg.LevelError && (r.lastError == "" || !genericError(line.Message)) {
-		r.lastError = line.Message
+	// Pusher errors (tagged "[→ …]") describe one destination, not the run.
+	if line.Level == ffmpeg.LevelError && !strings.HasPrefix(tag, "[→") {
+		if r.lastError == "" || !genericError(line.Message) {
+			r.lastError = line.Message
+		}
 	}
 	if line.Level != ffmpeg.LevelDebug {
 		r.pending = append(r.pending, line)
 		r.buffer = append(r.buffer, line)
-		if over := len(r.buffer) - e.cfg.LogBufferLines; over > 0 {
+		if over := len(r.buffer) - r.e.cfg.LogBufferLines; over > 0 {
 			r.buffer = append(r.buffer[:0:0], r.buffer[over:]...)
 		}
 	}
@@ -303,40 +434,78 @@ func (e *Engine) onStderr(r *run, raw string) {
 	}
 }
 
-func (e *Engine) onProgress(r *run, p ffmpeg.Progress) {
+func (r *run) onEncoderProgress(enc *encoder, p ffmpeg.Progress) {
 	r.mu.Lock()
-	r.progress = p
-	becameLive := r.liveAt == nil && (p.Frame > 0 || p.OutTime > 0)
+	enc.progress = p
+	encBecameLive := !enc.live && (p.Frame > 0 || p.OutTime > 0)
+	if encBecameLive {
+		enc.live = true
+	}
+	becameLive := r.liveAt == nil && enc.live
 	if becameLive {
 		now := time.Now().UTC()
 		r.liveAt = &now
 	}
-	emit := time.Since(r.lastProgress) >= e.cfg.ProgressInterval
+	emit := time.Since(r.lastProgress) >= r.e.cfg.ProgressInterval
+	var agg ffmpeg.Progress
 	if emit {
 		r.lastProgress = time.Now()
+		agg = r.aggregateLocked()
+	}
+	// Groups without pushers write straight to their destinations: their
+	// outputs are live when the encoder is.
+	var direct []string
+	if encBecameLive && len(enc.group.Pushers) == 0 {
+		for _, o := range enc.group.Pipeline.Outputs {
+			direct = append(direct, o.ID)
+		}
 	}
 	r.mu.Unlock()
 
 	if becameLive {
-		e.hooks.RunLive(r.spec.RunID, r.spec.BroadcastID)
+		r.e.hooks.RunLive(r.spec.RunID, r.spec.BroadcastID)
+	}
+	for _, id := range direct {
+		r.e.hooks.RunOutput(r.spec.RunID, r.spec.BroadcastID, OutputUpdate{DestinationID: id, Status: OutputLive})
 	}
 	if emit {
-		e.hooks.RunProgress(r.spec.RunID, r.spec.BroadcastID, p)
+		r.e.hooks.RunProgress(r.spec.RunID, r.spec.BroadcastID, agg)
 	}
 }
 
-func (e *Engine) flushLoop(r *run) {
-	t := time.NewTicker(e.cfg.LogBatchInterval)
+// aggregateLocked merges encoder progress: frame/fps/speed from the first
+// group, bitrate and size summed over all groups.
+func (r *run) aggregateLocked() ffmpeg.Progress {
+	if len(r.encoders) == 0 {
+		return ffmpeg.Progress{}
+	}
+	agg := r.encoders[0].progress
+	for _, e := range r.encoders[1:] {
+		agg.BitrateKbps += e.progress.BitrateKbps
+		agg.TotalSize += e.progress.TotalSize
+		agg.DropFrames += e.progress.DropFrames
+	}
+	if agg.At.IsZero() {
+		agg.At = time.Now().UTC()
+	}
+	return agg
+}
+
+func (r *run) flushLoop() {
+	t := time.NewTicker(r.e.cfg.LogBatchInterval)
 	defer t.Stop()
 	for {
-		<-t.C
+		select {
+		case <-t.C:
+		case <-r.done:
+		}
 		r.mu.Lock()
 		batch := r.pending
 		r.pending = nil
 		exited := r.exited
 		r.mu.Unlock()
 		if len(batch) > 0 {
-			e.hooks.RunLogs(r.spec.RunID, r.spec.BroadcastID, batch)
+			r.e.hooks.RunLogs(r.spec.RunID, r.spec.BroadcastID, batch)
 		}
 		if exited {
 			return
@@ -344,41 +513,93 @@ func (e *Engine) flushLoop(r *run) {
 	}
 }
 
-func (e *Engine) waitExit(r *run) {
-	<-r.handle.Done()
-	exit := r.handle.Exit()
+// waitExit ends the run when any encoder exits: the others and every pusher
+// are stopped, then RunExited reports the first encoder's outcome.
+func (r *run) waitExit() {
+	r.mu.Lock()
+	encs := append([]*encoder(nil), r.encoders...)
+	r.mu.Unlock()
+
+	cases := make(chan *encoder, len(encs))
+	for _, enc := range encs {
+		go func(enc *encoder) { <-enc.handle.Done(); cases <- enc }(enc)
+	}
+	first := <-cases
+	exit := first.handle.Exit()
+
+	r.mu.Lock()
+	stopping := r.stopping
+	r.stopping = true
+	pushers := make([]*pusher, 0, len(r.pushers))
+	for _, p := range r.pushers {
+		pushers = append(pushers, p)
+	}
+	r.mu.Unlock()
+
+	for _, enc := range encs {
+		if enc != first {
+			_ = enc.handle.Stop(context.Background(), r.e.cfg.StopGrace)
+		}
+	}
+	for _, p := range pushers {
+		p.stop(r.e.cfg.StopGrace)
+	}
 
 	r.mu.Lock()
 	r.exited = true
-	r.exitedAt = time.Now()
 	report := ExitReport{
 		RunID: r.spec.RunID, BroadcastID: r.spec.BroadcastID,
-		Requested: r.stopping || exit.Requested, WentLive: r.liveAt != nil,
+		Requested: stopping || exit.Requested, WentLive: r.liveAt != nil,
 		ExitCode: exit.Code, Signal: exit.Signal, LastError: r.lastError,
 	}
 	if r.liveAt != nil {
 		report.Uptime = time.Since(*r.liveAt)
 	}
-	finite := r.spec.Pipeline.Input.Type == ffmpeg.InputFile && !r.spec.Pipeline.Input.Loop
-	report.SourceEOF = !report.Requested && exit.Code == 0 && finite
+	in := r.spec.Groups[0].Pipeline.Input
+	report.SourceEOF = !report.Requested && exit.Code == 0 && in.Type == ffmpeg.InputFile && !in.Loop
 	f := r.logFile
 	r.logFile = nil
 	r.mu.Unlock()
+	close(r.done)
 
-	time.Sleep(e.cfg.LogBatchInterval) // let the flush loop deliver the last lines
+	time.Sleep(r.e.cfg.LogBatchInterval)
 	if f != nil {
 		fmt.Fprintf(f, "# exited code=%d signal=%s requested=%v\n", exit.Code, exit.Signal, report.Requested)
 		f.Close()
 	}
-	e.hooks.RunExited(report)
+	r.e.hooks.RunExited(report)
 
-	time.AfterFunc(e.cfg.RetainExited, func() {
-		e.mu.Lock()
-		if cur, ok := e.runs[r.spec.RunID]; ok && cur == r {
-			delete(e.runs, r.spec.RunID)
+	time.AfterFunc(r.e.cfg.RetainExited, func() {
+		r.e.mu.Lock()
+		if cur, ok := r.e.runs[r.spec.RunID]; ok && cur == r {
+			delete(r.e.runs, r.spec.RunID)
 		}
-		e.mu.Unlock()
+		r.e.mu.Unlock()
 	})
+}
+
+// abort kills everything immediately (start failure or shutdown timeout).
+func (r *run) abort() {
+	r.mu.Lock()
+	r.stopping = true
+	encs := append([]*encoder(nil), r.encoders...)
+	pushers := make([]*pusher, 0, len(r.pushers))
+	for _, p := range r.pushers {
+		pushers = append(pushers, p)
+	}
+	f := r.logFile
+	r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	for _, enc := range encs {
+		_ = enc.handle.Stop(ctx, 0)
+	}
+	for _, p := range pushers {
+		p.stop(0)
+	}
+	if f != nil && len(encs) == 0 {
+		f.Close()
+	}
 }
 
 func (r *run) isExited() bool {
@@ -390,14 +611,20 @@ func (r *run) isExited() bool {
 func (r *run) snapshot() Snapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := Snapshot{RunID: r.spec.RunID, BroadcastID: r.spec.BroadcastID, StartedAt: r.startedAt, Progress: r.progress,
-		Stopping: r.stopping, Exited: r.exited}
+	s := Snapshot{RunID: r.spec.RunID, BroadcastID: r.spec.BroadcastID, StartedAt: r.startedAt,
+		Progress: r.aggregateLocked(), Stopping: r.stopping, Exited: r.exited}
 	if r.liveAt != nil {
 		t := *r.liveAt
 		s.LiveAt = &t
 	}
-	if r.handle != nil {
-		s.PID = r.handle.Identity.PID
+	if len(r.encoders) > 0 {
+		s.PID = r.encoders[0].handle.Identity.PID
+	}
+	if len(r.pushers) > 0 {
+		s.Outputs = map[string]OutputUpdate{}
+		for id, p := range r.pushers {
+			s.Outputs[id] = p.state()
+		}
 	}
 	return s
 }

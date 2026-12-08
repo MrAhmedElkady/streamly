@@ -65,6 +65,8 @@ func Api() {
 				r.Middleware(can("destinations.manage")).Post("destinations", destinations.Store)
 				r.Middleware(can("destinations.manage")).Put("destinations/{id}", destinations.Update)
 				r.Middleware(can("destinations.manage")).Delete("destinations/{id}", destinations.Destroy)
+				r.Middleware(can("destinations.manage")).Post("destinations/{id}/test", destinations.Test)
+				r.Middleware(can("destinations.view")).Get("destinations/{id}/history", destinations.History)
 
 				r.Middleware(can("broadcasts.view")).Get("broadcasts", broadcasts.Index)
 				r.Middleware(can("broadcasts.view")).Get("broadcasts/{id}", broadcasts.Show)

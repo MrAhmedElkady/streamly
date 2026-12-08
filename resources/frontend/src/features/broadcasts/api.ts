@@ -3,7 +3,7 @@ import { useTopic } from '@/hooks/use-realtime'
 import { api } from '@/lib/api'
 import { useLive } from '@/stores/live'
 import type {
-  Broadcast, BroadcastEvent, BroadcastRun, BroadcastStatus, LogLine, Progress, RecoveryPolicy, StatPoint,
+  Broadcast, BroadcastEvent, BroadcastRun, BroadcastStatus, LogLine, Progress, RecoveryPolicy, RunOutput, StatPoint,
 } from '@/types/api'
 
 export const broadcastsKey = ['broadcasts'] as const
@@ -54,6 +54,18 @@ export function useBroadcast(id: string, onProgress?: (p: Progress) => void) {
         setProgress(id, d.run_id, d.progress)
         onProgress?.(d.progress)
       }
+    } else if (e.type === 'run.output') {
+      const d = e.data as unknown as { run_id: string; output: { destination_id: string; status: RunOutput['status']; bytes_sent: number; reconnects: number; error?: string; retry_in_seconds?: number } }
+      qc.setQueryData<Broadcast>(['broadcasts', id], (b) => {
+        if (!b?.current_run || b.current_run.id !== d.run_id) return b
+        const o = d.output
+        const outputs = b.current_run.outputs.map((x) =>
+          x.destination_id === o.destination_id
+            ? { ...x, status: o.status, bytes_sent: Math.max(x.bytes_sent, o.bytes_sent), reconnect_count: o.reconnects,
+                last_error: o.error ?? (o.status === 'live' ? x.last_error : x.last_error), retry_in_seconds: o.retry_in_seconds }
+            : x)
+        return { ...b, current_run: { ...b.current_run, outputs } }
+      })
     } else if (e.type === 'broadcast.event') {
       const ev = e.data as BroadcastEvent
       qc.setQueryData<BroadcastEvent[]>(['broadcasts', id, 'events'], (list) =>
@@ -111,6 +123,8 @@ export interface BroadcastPayload {
   primary_source_id: string
   fallback_source_ids: string[]
   destination_ids: string[]
+  destination_profiles: Record<string, string>
+  output_strategy: 'auto' | 'tee' | 'fanout'
   recovery_policy: RecoveryPolicy
 }
 

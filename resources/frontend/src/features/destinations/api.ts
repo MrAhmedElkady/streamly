@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
-import type { Destination, DestinationPlatform, EncodingProfile } from '@/types/api'
+import type { Destination, DestinationHistory, DestinationPlatform, EncodingProfile } from '@/types/api'
 
 export const destinationsKey = ['destinations'] as const
 
@@ -53,5 +53,21 @@ export function useDeleteDestination() {
   return useMutation({
     mutationFn: (id: string) => api.delete(`destinations/${id}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: destinationsKey }),
+  })
+}
+
+export function useTestDestination() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.post<{ ok: boolean; message: string; duration_ms: number }>(`destinations/${id}/test`),
+    onSettled: () => qc.invalidateQueries({ queryKey: destinationsKey }),
+  })
+}
+
+export function useDestinationHistory(id: string | undefined) {
+  return useQuery({
+    queryKey: ['destinations', id, 'history'],
+    queryFn: () => api.get<DestinationHistory[]>(`destinations/${id}/history`),
+    enabled: !!id,
   })
 }
