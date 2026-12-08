@@ -6,20 +6,31 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useSession } from '@/features/auth/api'
+import { BroadcastDefaultsSettings, GeneralSettings, ImportExportSettings, NotificationSettings, ServerSettings } from './sections'
 import { cn } from '@/lib/utils'
 import { ACCENTS, usePreferences, type Density, type ThemePreference } from '@/stores/preferences'
 
 export function SettingsPage() {
   return (
     <>
-      <PageHeader title="Settings" description="Appearance is saved in this browser. Broadcast, FFmpeg and security defaults arrive with the features they control." />
+      <PageHeader title="Settings" description="Appearance is saved in this browser; everything else applies to the whole installation." />
       <Page>
         <Tabs defaultValue="appearance" className="gap-6">
-          <TabsList>
+          <TabsList className="flex-wrap">
             <TabsTrigger value="appearance">Appearance</TabsTrigger>
+            <TabsTrigger value="general">General</TabsTrigger>
+            <TabsTrigger value="defaults">Broadcast defaults</TabsTrigger>
+            <TabsTrigger value="notifications">Notifications</TabsTrigger>
+            <TabsTrigger value="transfer">Import and export</TabsTrigger>
+            <TabsTrigger value="server">Server</TabsTrigger>
             <TabsTrigger value="account">Account</TabsTrigger>
           </TabsList>
           <TabsContent value="appearance"><AppearanceSettings /></TabsContent>
+          <TabsContent value="general"><GeneralSettings /></TabsContent>
+          <TabsContent value="defaults"><BroadcastDefaultsSettings /></TabsContent>
+          <TabsContent value="notifications"><NotificationSettings /></TabsContent>
+          <TabsContent value="transfer"><ImportExportSettings /></TabsContent>
+          <TabsContent value="server"><ServerSettings /></TabsContent>
           <TabsContent value="account"><AccountSettings /></TabsContent>
         </Tabs>
       </Page>

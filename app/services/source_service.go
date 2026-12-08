@@ -25,6 +25,7 @@ type SourceInput struct {
 	Type     string               `json:"type"`
 	URL      string               `json:"url"`
 	FilePath string               `json:"file_path"`
+	AssetIDs []string             `json:"asset_ids"` // playlist: videos in play order
 	Options  models.SourceOptions `json:"options"`
 }
 
@@ -88,15 +89,96 @@ func (s *SourceService) normalize(ctx context.Context, in SourceInput, src *mode
 		}
 		rel, _ := filepath.Rel(s.p.MediaRoot, abs)
 		src.FilePath, src.URL, src.SecretCiphertext, src.SecretKeyVersion = &rel, nil, nil, nil
+	case "playlist":
+		if len(in.AssetIDs) == 0 || len(in.AssetIDs) > 200 {
+			return fieldError("asset_ids", "Choose between 1 and 200 videos.")
+		}
+		for _, id := range in.AssetIDs {
+			a, err := Media().Find(id)
+			if err != nil || a.Kind != "video" {
+				return fieldError("asset_ids", "Playlists can only contain videos from the media library.")
+			}
+		}
+		src.URL, src.FilePath, src.SecretCiphertext, src.SecretKeyVersion = nil, nil, nil, nil
+		src.PendingPlaylist = in.AssetIDs
 	default:
-		return fieldError("type", "Choose HLS, RTMP, SRT or file.")
+		return fieldError("type", "Choose HLS, RTMP, SRT, a file or a playlist.")
 	}
 	return nil
+}
+
+// savePlaylist creates or replaces the playlist behind a playlist source.
+func (s *SourceService) savePlaylist(src *models.Source) error {
+	ids := src.PendingPlaylist
+	if ids == nil {
+		return nil
+	}
+	q := facades.Orm().Query()
+	if src.PlaylistID == nil {
+		id := models.NewID()
+		if _, err := q.Exec(`INSERT INTO playlists (id, name, loop) VALUES (?, ?, ?)`, id, src.Name, src.Options.Loop); err != nil {
+			return err
+		}
+		src.PlaylistID = &id
+	} else {
+		_, _ = q.Exec(`UPDATE playlists SET name = ?, loop = ?, updated_at = now() WHERE id = ?`, src.Name, src.Options.Loop, *src.PlaylistID)
+	}
+	if _, err := q.Exec(`DELETE FROM playlist_items WHERE playlist_id = ?`, *src.PlaylistID); err != nil {
+		return err
+	}
+	for i, a := range ids {
+		if _, err := q.Exec(`INSERT INTO playlist_items (id, playlist_id, media_asset_id, position) VALUES (?, ?, ?, ?)`,
+			models.NewID(), *src.PlaylistID, a, i); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PlaylistAssets returns the playlist's asset ids in order.
+func (s *SourceService) PlaylistAssets(src *models.Source) []string {
+	var ids []string
+	if src.PlaylistID != nil {
+		_ = facades.Orm().Query().Raw(`SELECT media_asset_id FROM playlist_items WHERE playlist_id = ? ORDER BY position`, *src.PlaylistID).Pluck("media_asset_id", &ids)
+	}
+	if ids == nil {
+		ids = []string{}
+	}
+	return ids
+}
+
+// writeConcatList writes the FFmpeg concat list for a playlist source.
+func (s *SourceService) writeConcatList(src *models.Source) (string, error) {
+	m := Media()
+	var lines []string
+	for _, id := range s.PlaylistAssets(src) {
+		a, err := m.Find(id)
+		if err != nil {
+			continue
+		}
+		p := m.Abs(a.StoragePath)
+		if strings.ContainsAny(p, "'\n") {
+			continue
+		}
+		lines = append(lines, "file '"+p+"'")
+	}
+	if len(lines) == 0 {
+		return "", errors.New("the playlist has no videos left")
+	}
+	dir := filepath.Join(s.p.MediaRoot, ".playlists")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, src.ID+".txt")
+	return path, os.WriteFile(path, []byte("ffconcat version 1.0\n"+strings.Join(lines, "\n")+"\n"), 0o640)
 }
 
 func (s *SourceService) Create(ctx context.Context, in SourceInput, userID string) (*models.Source, error) {
 	src := &models.Source{Model: models.Model{ID: models.NewID()}, HealthStatus: "unknown", CreatedBy: &userID}
 	if err := s.normalize(ctx, in, src); err != nil {
+		return nil, err
+	}
+	if err := s.savePlaylist(src); err != nil {
 		return nil, err
 	}
 	if err := facades.Orm().Query().Create(src); err != nil {
@@ -123,6 +205,9 @@ func (s *SourceService) Update(ctx context.Context, id string, in SourceInput) (
 		return nil, err
 	}
 	src.Probe, src.HealthStatus, src.LastError = nil, "unknown", nil
+	if err := s.savePlaylist(src); err != nil {
+		return nil, err
+	}
 	if _, err := facades.Orm().Query().Model(src).Select("*").Update(src); err != nil {
 		return nil, err
 	}
@@ -177,6 +262,14 @@ func (s *SourceService) Input(src *models.Source) (ffmpeg.InputSpec, error) {
 	if src.Probe != nil {
 		in.HasAudio, in.HasVideo = src.Probe.Audio != nil, src.Probe.Video != nil
 	}
+	if src.Type == "playlist" {
+		list, err := s.writeConcatList(src)
+		if err != nil {
+			return in, err
+		}
+		in.Type, in.URL = ffmpeg.InputConcat, list
+		return in, nil
+	}
 	if src.Type == "file" {
 		abs, err := s.ResolveMediaPath(deref(src.FilePath))
 		if err != nil {
@@ -218,8 +311,16 @@ func (s *SourceService) ProbeNow(ctx context.Context, id string) (*models.Source
 		var env []string
 		if env, err = s.p.FFmpegEnv(); err == nil {
 			whitelist := map[string]string{
-				"hls": "http,https,tcp,tls,crypto,hls,httpproxy,data", "rtmp": "rtmp,rtmps,tcp,tls", "srt": "srt,udp", "file": "file",
+				"hls": "http,https,tcp,tls,crypto,hls,httpproxy,data", "rtmp": "rtmp,rtmps,tcp,tls", "srt": "srt,udp", "file": "file", "playlist": "file",
 			}[src.Type]
+			if src.Type == "playlist" {
+				// probe the first video; the list itself is a concat file
+				if ids := s.PlaylistAssets(src); len(ids) > 0 {
+					if a, ferr := Media().Find(ids[0]); ferr == nil {
+						in.URL = Media().Abs(a.StoragePath)
+					}
+				}
+			}
 			info, err = ffmpeg.Probe(ctx, ffmpeg.ExecRunner{}, s.p.FFprobePath, in.URL, ffmpeg.ProbeOptions{
 				Timeout: in.Timeout + 5*time.Second, Env: env, ProtocolWhitelist: whitelist,
 			})
@@ -230,6 +331,10 @@ func (s *SourceService) ProbeNow(ctx context.Context, id string) (*models.Source
 	if err != nil {
 		msg := ffmpeg.NewClassifier(in.URL).Redact(err.Error())
 		update["health_status"], update["last_error"] = "unreachable", msg
+		if src.HealthStatus != "unreachable" {
+			Notify().Emit(NotificationEvent{Type: "source.unavailable", Title: src.Name + " can't be reached", Body: msg,
+				Link: "/sources", DedupeKey: src.ID, Data: map[string]any{"source_id": src.ID, "error": msg}})
+		}
 		src.HealthStatus, src.LastError = "unreachable", &msg
 	} else {
 		probeJSON, _ := json.Marshal(info)
@@ -290,8 +395,9 @@ func DisplayURL(u *url.URL) string {
 
 func SourceResource(s *models.Source) map[string]any {
 	return map[string]any{
-		"id": s.ID, "name": s.Name, "type": s.Type, "url": deref(s.URL), "file_path": deref(s.FilePath),
-		"options": s.Options, "probe": s.Probe, "health_status": s.HealthStatus, "last_error": s.LastError,
+		"id": s.ID, "name": s.Name, "type": s.Type, "url": deref(s.URL), "file_path": deref(s.FilePath), "playlist_id": s.PlaylistID,
+		"asset_ids": Sources().PlaylistAssets(s),
+		"options":   s.Options, "probe": s.Probe, "health_status": s.HealthStatus, "last_error": s.LastError,
 		"last_checked_at": s.LastCheckedAt, "created_at": s.CreatedAt, "updated_at": s.UpdatedAt,
 	}
 }

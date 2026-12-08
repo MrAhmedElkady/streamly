@@ -15,6 +15,8 @@ const (
 	InputRTMP InputType = "rtmp"
 	InputSRT  InputType = "srt"
 	InputFile InputType = "file"
+	// InputConcat plays a concat list file (playlist of local files).
+	InputConcat InputType = "concat"
 )
 
 // InputSpec describes the source. URL must already be validated (scheme,
@@ -246,6 +248,17 @@ func inputArgs(in InputSpec) ([]string, error) {
 		}
 		if in.StartOffset > 0 {
 			args = append(args, "-ss", strconv.FormatFloat(in.StartOffset.Seconds(), 'f', 3, 64))
+		}
+		in.ForceRealtime = true
+	case InputConcat:
+		if !strings.HasPrefix(in.URL, "/") || !strings.HasSuffix(in.URL, ".txt") || strings.ContainsAny(in.URL, "\x00\n|") {
+			return nil, fmt.Errorf("%w: playlist must be a local list file", ErrInvalidSpec)
+		}
+		// -safe 0 allows absolute paths inside the list; Streamly writes the
+		// list itself from media library paths only.
+		args = append(args, "-protocol_whitelist", "file", "-f", "concat", "-safe", "0")
+		if in.Loop {
+			args = append(args, "-stream_loop", "-1")
 		}
 		in.ForceRealtime = true
 	default:

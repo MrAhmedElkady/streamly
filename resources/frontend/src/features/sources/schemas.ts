@@ -4,7 +4,8 @@ import { z } from 'zod'
 export const sourceSchema = z
   .object({
     name: z.string().trim().min(1, 'Enter a name.').max(120),
-    type: z.enum(['hls', 'rtmp', 'srt', 'file']),
+    type: z.enum(['hls', 'rtmp', 'srt', 'file', 'playlist']),
+    asset_ids: z.array(z.string()),
     url: z.string().trim().max(2048),
     file_path: z.string().trim().max(1024),
     timeout_seconds: z.coerce.number<number>().int().min(3, 'At least 3 seconds.').max(120, 'At most 120 seconds.'),
@@ -13,6 +14,10 @@ export const sourceSchema = z
   })
   .superRefine((v, ctx) => {
     const schemes: Record<string, string[]> = { hls: ['http:', 'https:'], rtmp: ['rtmp:', 'rtmps:'], srt: ['srt:'] }
+    if (v.type === 'playlist') {
+      if (!v.asset_ids.length) ctx.addIssue({ code: 'custom', path: ['asset_ids'], message: 'Choose at least one video.' })
+      return
+    }
     if (v.type === 'file') {
       if (!v.file_path) ctx.addIssue({ code: 'custom', path: ['file_path'], message: 'Enter the file path inside the media folder.' })
       return

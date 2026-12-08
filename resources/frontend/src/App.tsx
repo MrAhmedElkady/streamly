@@ -14,7 +14,9 @@ import { MediaPage } from '@/features/media/MediaPage'
 import { StudioEditor } from '@/features/studio/StudioEditor'
 import { StudioListPage } from '@/features/studio/StudioListPage'
 import { SourcesPage } from '@/features/sources/SourcesPage'
-import { AnalyticsPage, SchedulesPage, ServersPage } from '@/pages/sections'
+import { AnalyticsPage } from '@/features/analytics/AnalyticsPage'
+import { SchedulesPage } from '@/features/schedules/SchedulesPage'
+import { ServersPage } from '@/features/servers/ServersPage'
 
 const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },

@@ -55,6 +55,14 @@ type BroadcastService struct {
 
 	shuttingDown atomic.Bool
 	overlays     map[string]*runOverlay // runID → compiled overlay (for live text)
+	stopReasons  map[string]string      // broadcastID → end reason for the next requested stop
+}
+
+// SetStopReason records why the next requested stop happens (e.g. schedule_end).
+func (s *BroadcastService) SetStopReason(broadcastID, reason string) {
+	s.mu.Lock()
+	s.stopReasons[broadcastID] = reason
+	s.mu.Unlock()
 }
 
 // runOverlay is the compiled overlay of a running broadcast.
@@ -88,6 +96,7 @@ func Broadcasts() *BroadcastService {
 			p: p, sources: Sources(), dests: Destinations(), audit: NewAuditService(),
 			recovery: map[string]*time.Timer{}, restarting: map[string]bool{},
 			stats: map[string]*statBucket{}, logBudget: map[string]*logBudget{}, overlays: map[string]*runOverlay{},
+			stopReasons: map[string]string{},
 		}
 		engine, err := broadcast.NewEngine(broadcast.Config{
 			FFmpegPath: p.FFmpegPath, LogDir: p.RunLogDir, StopGrace: p.StopGrace,
@@ -196,6 +205,19 @@ func (s *BroadcastService) validate(in *BroadcastInput) error {
 }
 
 func (s *BroadcastService) Create(in BroadcastInput, userID string) (*models.Broadcast, error) {
+	defaults := GetBroadcastDefaults()
+	if in.EncodingProfileID == "" {
+		in.EncodingProfileID = defaults.EncodingProfileID
+	}
+	if in.OutputStrategy == "" {
+		in.OutputStrategy = defaults.OutputStrategy
+	}
+	if in.RecoveryPolicy == nil {
+		in.RecoveryPolicy = &defaults.Recovery
+	}
+	if in.OverlayTemplateID == nil && defaults.OverlayTemplateID != "" {
+		in.OverlayTemplateID = &defaults.OverlayTemplateID
+	}
 	if err := s.validate(&in); err != nil {
 		return nil, err
 	}
@@ -713,6 +735,13 @@ func (s *BroadcastService) RunOutput(runID, broadcastID string, u broadcast.Outp
 		_, _ = q.Model(&models.Destination{}).Where("id", u.DestinationID).Update(dest)
 	}
 	s.p.Hub.Publish("broadcast:"+broadcastID, "run.output", map[string]any{"run_id": runID, "output": u}, false)
+	if u.Status == broadcast.OutputReconnecting && u.Reconnects == 3 {
+		var dest string
+		_ = facades.Orm().Query().Raw(`SELECT name FROM destinations WHERE id = ?`, u.DestinationID).Scan(&dest)
+		Notify().Emit(NotificationEvent{Type: "destination.failed", Title: dest + " keeps disconnecting",
+			Body: fmt.Sprintf("%s failed 3 times on %s: %s", dest, s.name(broadcastID), u.Error), Link: "/broadcasts/" + broadcastID,
+			DedupeKey: runID + u.DestinationID, Data: map[string]any{"broadcast_id": broadcastID, "destination_id": u.DestinationID, "error": u.Error}})
+	}
 }
 
 // closeOutputs finalizes every destination of a run when it ends.
@@ -840,6 +869,20 @@ func (s *BroadcastService) RunLive(runID, broadcastID string) {
 		return
 	}
 	s.publishStatus(broadcastID, "live", &models.BroadcastRun{Model: models.Model{ID: runID}, Status: "live", Attempt: attempt})
+	if attempt > 1 {
+		Notify().Emit(NotificationEvent{Type: "broadcast.recovered", Title: s.name(broadcastID) + " is live again",
+			Body: fmt.Sprintf("Recovered on attempt %d.", attempt), Link: "/broadcasts/" + broadcastID, DedupeKey: broadcastID,
+			Data: map[string]any{"broadcast_id": broadcastID, "attempt": attempt}})
+	}
+}
+
+func (s *BroadcastService) name(broadcastID string) string {
+	var n string
+	_ = facades.Orm().Query().Raw(`SELECT name FROM broadcasts WHERE id = ?`, broadcastID).Scan(&n)
+	if n == "" {
+		return "A broadcast"
+	}
+	return n
 }
 
 func (s *BroadcastService) RunProgress(runID, broadcastID string, p ffmpeg.Progress) {
@@ -919,6 +962,11 @@ func (s *BroadcastService) RunExited(r broadcast.ExitReport) {
 	delete(s.logBudget, r.RunID)
 	restart := s.restarting[r.BroadcastID]
 	delete(s.restarting, r.BroadcastID)
+	stopReason := s.stopReasons[r.BroadcastID]
+	delete(s.stopReasons, r.BroadcastID)
+	if stopReason == "" {
+		stopReason = "user_stop"
+	}
 	s.mu.Unlock()
 
 	var run models.BroadcastRun
@@ -926,7 +974,7 @@ func (s *BroadcastService) RunExited(r broadcast.ExitReport) {
 
 	switch {
 	case r.Requested:
-		s.finishRun(r.RunID, r.BroadcastID, broadcast.Stopped, "user_stop", "", r.WentLive, r.Uptime, run.Attempt)
+		s.finishRun(r.RunID, r.BroadcastID, broadcast.Stopped, stopReason, "", r.WentLive, r.Uptime, run.Attempt)
 		if restart {
 			if _, err := s.Start(r.BroadcastID, "manual", ""); err != nil {
 				s.p.Logger.Warn("restart failed", "broadcast_id", r.BroadcastID, "error", err)
@@ -1003,6 +1051,16 @@ func (s *BroadcastService) finishRun(runID, broadcastID string, outcome broadcas
 	}
 	s.closeOutputs(runID, outcome == broadcast.Failed, errMsg)
 	s.forgetOverlay(runID)
+	switch {
+	case next == broadcast.Failed:
+		Notify().Emit(NotificationEvent{Type: "broadcast.failed", Title: s.name(broadcastID) + " failed",
+			Body: errMsg, Link: "/broadcasts/" + broadcastID, DedupeKey: broadcastID,
+			Data: map[string]any{"broadcast_id": broadcastID, "run_id": runID, "error": errMsg}})
+	case next == broadcast.Reconnecting && nextTry == 2:
+		Notify().Emit(NotificationEvent{Type: "broadcast.reconnecting", Title: s.name(broadcastID) + " lost its stream",
+			Body: errMsg + " Streamly is retrying.", Link: "/broadcasts/" + broadcastID, DedupeKey: broadcastID,
+			Data: map[string]any{"broadcast_id": broadcastID, "run_id": runID, "error": errMsg}})
+	}
 	s.publishStatus(broadcastID, string(next), &models.BroadcastRun{Model: models.Model{ID: runID}, Status: runFinal})
 
 	if next == broadcast.Reconnecting {

@@ -31,7 +31,7 @@ export interface SystemInfo {
 }
 
 export type HealthStatus = 'unknown' | 'healthy' | 'degraded' | 'unreachable'
-export type SourceType = 'hls' | 'rtmp' | 'srt' | 'file'
+export type SourceType = 'hls' | 'rtmp' | 'srt' | 'file' | 'playlist'
 
 export interface MediaInfo {
   format_name: string
@@ -49,6 +49,7 @@ export interface Source {
   type: SourceType
   url: string
   file_path: string
+  asset_ids?: string[]
   options: { timeout_seconds?: number; reconnect: boolean; loop?: boolean }
   probe: MediaInfo | null
   health_status: HealthStatus

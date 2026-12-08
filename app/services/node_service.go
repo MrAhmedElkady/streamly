@@ -14,6 +14,7 @@ import (
 	"streamly/app/facades"
 	"streamly/app/models"
 	"streamly/app/platform"
+	"streamly/internal/monitoring"
 )
 
 // EnsureLocalServer creates or refreshes the row for this machine and stores
@@ -58,13 +59,37 @@ func EnsureLocalServer(ctx context.Context) (*models.StreamingServer, error) {
 	return &server, nil
 }
 
-func Heartbeat() {
+var collector *monitoring.Collector
+
+// Heartbeat samples host metrics, records them, and publishes them live.
+func Heartbeat() *monitoring.Metrics {
 	p := platform.Get()
 	if p.LocalServerID() == "" {
-		return
+		return nil
 	}
-	_, _ = facades.Orm().Query().Model(&models.StreamingServer{}).Where("id", p.LocalServerID()).
+	if collector == nil {
+		collector = monitoring.NewCollector(p.MediaRoot)
+	}
+	m := collector.Sample()
+	RecordHeartbeat(p.LocalServerID(), m, len(p.Engine().Active()))
+	return &m
+}
+
+// RecordHeartbeat stores a sample for any server (local or remote agent).
+func RecordHeartbeat(serverID string, m monitoring.Metrics, activeRuns int) {
+	q := facades.Orm().Query()
+	_, _ = q.Model(&models.StreamingServer{}).Where("id", serverID).
 		Update(map[string]any{"last_heartbeat_at": carbon.NewDateTime(carbon.Now()), "status": "online"})
+	_, _ = q.Exec(`INSERT INTO server_heartbeats (server_id, recorded_at, cpu_percent, ram_used_bytes, ram_total_bytes, disk_used_bytes,
+		disk_total_bytes, net_rx_bps, net_tx_bps, load_1, active_runs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		serverID, m.At, m.CPUPercent, m.RAMUsedBytes, m.RAMTotalBytes, m.DiskUsed, m.DiskTotal, m.NetRxBps, m.NetTxBps, m.Load1, activeRuns)
+	platform.Get().Hub.Publish("overview", "server.metrics", map[string]any{"server_id": serverID, "metrics": m, "active_runs": activeRuns}, true)
+	Notify().CheckHostThresholds(serverID, m)
+}
+
+// PruneHeartbeats keeps 7 days of samples.
+func PruneHeartbeats() {
+	_, _ = facades.Orm().Query().Exec(`DELETE FROM server_heartbeats WHERE recorded_at < now() - interval '7 days'`)
 }
 
 func MarkLocalServerOffline() {

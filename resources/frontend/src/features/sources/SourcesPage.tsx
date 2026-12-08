@@ -15,7 +15,7 @@ import type { Source } from '@/types/api'
 import { useDeleteSource, useProbeSource, useSources } from './api'
 import { SourceDialog } from './SourceDialog'
 
-const TYPE_LABEL: Record<Source['type'], string> = { hls: 'HLS', rtmp: 'RTMP', srt: 'SRT', file: 'File' }
+const TYPE_LABEL: Record<Source['type'], string> = { hls: 'HLS', rtmp: 'RTMP', srt: 'SRT', file: 'File', playlist: 'Playlist' }
 
 export function SourcesPage() {
   const { data, isPending, isError, refetch } = useSources()
@@ -81,7 +81,7 @@ function SourceTable({ sources, canManage, onEdit }: { sources: Source[]; canMan
               <tr key={s.id} className="h-[var(--row-h)] border-b border-border last:border-b-0 hover:bg-accent/40">
                 <td className="max-w-80 px-4 py-2">
                   <p className="truncate font-medium">{s.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">{s.url || s.file_path}</p>
+                  <p className="truncate text-xs text-muted-foreground">{s.type === 'playlist' ? `${s.asset_ids?.length ?? 0} videos${s.options.loop ? ', looping' : ''}` : s.url || s.file_path}</p>
                 </td>
                 <td className="hidden px-4 text-muted-foreground lg:table-cell">{TYPE_LABEL[s.type]}</td>
                 <td className="px-4">

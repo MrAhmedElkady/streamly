@@ -31,15 +31,28 @@ func (r *EngineRunner) Run() error {
 
 	go func() {
 		reconcile := time.NewTicker(30 * time.Second)
-		heartbeat := time.NewTicker(10 * time.Second)
+		heartbeat := time.NewTicker(5 * time.Second)
+		schedules := time.NewTicker(5 * time.Second)
+		offline := time.NewTicker(15 * time.Second)
+		prune := time.NewTicker(time.Hour)
 		defer reconcile.Stop()
 		defer heartbeat.Stop()
+		defer schedules.Stop()
+		defer offline.Stop()
+		defer prune.Stop()
+		services.Heartbeat()
 		for {
 			select {
 			case <-reconcile.C:
 				bs.Reconcile(false)
 			case <-heartbeat.C:
 				services.Heartbeat()
+			case <-schedules.C:
+				services.Schedules().Tick()
+			case <-offline.C:
+				services.Notify().CheckOfflineServers()
+			case <-prune.C:
+				services.PruneHeartbeats()
 			case <-r.ctx.Done():
 				return
 			}

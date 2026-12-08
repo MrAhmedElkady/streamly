@@ -55,6 +55,7 @@ type Source struct {
 	Type             string            `json:"type"`
 	URL              *string           `json:"-"` // exposed through a redacting resource
 	FilePath         *string           `json:"-"`
+	PlaylistID       *string           `gorm:"type:uuid" json:"playlist_id"`
 	SecretCiphertext *string           `json:"-"`
 	SecretKeyVersion *int16            `json:"-"`
 	Options          SourceOptions     `gorm:"serializer:json" json:"options"`
@@ -64,6 +65,8 @@ type Source struct {
 	LastCheckedAt    *carbon.DateTime  `json:"last_checked_at"`
 	CreatedBy        *string           `gorm:"type:uuid" json:"created_by"`
 	frameworkorm.SoftDeletes
+
+	PendingPlaylist []string `gorm:"-" json:"-"`
 }
 
 type Destination struct {

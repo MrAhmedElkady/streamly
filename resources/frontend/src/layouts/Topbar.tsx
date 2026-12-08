@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { useLogout, useSession } from '@/features/auth/api'
+import { NotificationBell } from '@/features/notifications/NotificationBell'
 import { useSystemTally, type TallyState } from '@/hooks/use-system-tally'
 import { cn } from '@/lib/utils'
 import { usePreferences, type ThemePreference } from '@/stores/preferences'
@@ -56,6 +57,7 @@ export function Topbar() {
       <div className="ml-auto flex items-center gap-1 sm:gap-3">
         <HouseClock showDate className="hidden text-[0.8125rem] font-medium sm:block" />
         <div className="hidden h-5 w-px bg-border sm:block" />
+        <NotificationBell />
         <ThemeMenu />
         <UserMenu />
       </div>

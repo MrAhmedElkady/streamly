@@ -12,6 +12,7 @@ import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { ApiError } from '@/lib/api'
 import type { Source } from '@/types/api'
+import { useMedia } from '@/features/media/api'
 import { useSaveSource } from './api'
 import { sourceSchema, type SourceFormValues } from './schemas'
 
@@ -20,6 +21,7 @@ const TYPES = [
   { value: 'rtmp', label: 'RTMP', hint: 'Pull from an RTMP server.', placeholder: 'rtmp://example.com/live/stream' },
   { value: 'srt', label: 'SRT', hint: 'Pull from an SRT listener.', placeholder: 'srt://example.com:9000' },
   { value: 'file', label: 'File', hint: 'A video file in the media folder.', placeholder: 'videos/intro.mp4' },
+  { value: 'playlist', label: 'Playlist', hint: 'Videos from the media library, played in order.', placeholder: '' },
 ] as const
 
 function defaults(source?: Source): SourceFormValues {
@@ -28,6 +30,7 @@ function defaults(source?: Source): SourceFormValues {
     type: source?.type ?? 'hls',
     url: '',
     file_path: source?.file_path ?? '',
+    asset_ids: source?.asset_ids ?? [],
     timeout_seconds: source?.options.timeout_seconds ?? 15,
     reconnect: source?.options.reconnect ?? true,
     loop: source?.options.loop ?? false,
@@ -94,7 +97,9 @@ export function SourceDialog({ open, onOpenChange, source }: { open: boolean; on
             <p className="text-xs text-muted-foreground">{meta.hint}</p>
           </div>
 
-          {type === 'file' ? (
+          {type === 'playlist' ? (
+            <Controller control={form.control} name="asset_ids" render={({ field }) => <PlaylistPicker value={field.value} onChange={field.onChange} error={errors.asset_ids?.message} />} />
+          ) : type === 'file' ? (
             <div className="space-y-1.5">
               <Label htmlFor="source-path">File path</Label>
               <Input id="source-path" placeholder={meta.placeholder} aria-invalid={!!errors.file_path} {...form.register('file_path')} />
@@ -124,7 +129,9 @@ export function SourceDialog({ open, onOpenChange, source }: { open: boolean; on
               <FieldError message={errors.timeout_seconds?.message} />
             </div>
             <div className="space-y-3 pt-6">
-              {type === 'file' ? (
+              {type === 'playlist' ? (
+            <Controller control={form.control} name="asset_ids" render={({ field }) => <PlaylistPicker value={field.value} onChange={field.onChange} error={errors.asset_ids?.message} />} />
+          ) : type === 'file' ? (
                 <ToggleRow form={form} name="loop" label="Loop the file" />
               ) : (
                 <ToggleRow form={form} name="reconnect" label="Reconnect on drops" />
@@ -158,5 +165,46 @@ function ToggleRow({ form, name, label }: { form: ReturnType<typeof useForm<Sour
         </label>
       )}
     />
+  )
+}
+
+function PlaylistPicker({ value, onChange, error }: { value: string[]; onChange: (v: string[]) => void; error?: string }) {
+  const { data } = useMedia({ folder: 'all', kind: 'video', search: '' })
+  const videos = data ?? []
+  const byId = new Map(videos.map((v) => [v.id, v]))
+  const move = (i: number, d: -1 | 1) => {
+    const next = [...value]
+    const j = i + d
+    if (j < 0 || j >= next.length) return
+    ;[next[i], next[j]] = [next[j], next[i]]
+    onChange(next)
+  }
+  return (
+    <div className="space-y-2">
+      <Label>Videos, in play order</Label>
+      {value.length > 0 && (
+        <ol className="divide-y divide-border rounded-md border border-border">
+          {value.map((id, i) => (
+            <li key={id} className="flex items-center gap-2 px-2 py-1.5 text-sm">
+              <span className="tabular w-5 text-right text-xs text-muted-foreground">{i + 1}</span>
+              <span className="flex-1 truncate">{byId.get(id)?.name ?? 'Missing video'}</span>
+              <Button type="button" variant="ghost" size="icon-sm" className="size-6" aria-label="Move up" onClick={() => move(i, -1)}>↑</Button>
+              <Button type="button" variant="ghost" size="icon-sm" className="size-6" aria-label="Move down" onClick={() => move(i, 1)}>↓</Button>
+              <Button type="button" variant="ghost" size="icon-sm" className="size-6" aria-label="Remove" onClick={() => onChange(value.filter((x) => x !== id))}>×</Button>
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="max-h-40 overflow-y-auto rounded-md border border-dashed border-border-strong p-1">
+        {videos.filter((v) => !value.includes(v.id)).map((v) => (
+          <button key={v.id} type="button" onClick={() => onChange([...value, v.id])} className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-sm hover:bg-accent">
+            <span className="truncate">{v.name}</span><span className="text-xs text-muted-foreground">Add</span>
+          </button>
+        ))}
+        {!videos.length && <p className="px-2 py-2 text-xs text-muted-foreground">Upload videos in Media first.</p>}
+      </div>
+      <p className="text-xs text-muted-foreground">Videos with the same resolution and codecs join most smoothly; Streamly re-encodes the result.</p>
+      <FieldError message={error} />
+    </div>
   )
 }

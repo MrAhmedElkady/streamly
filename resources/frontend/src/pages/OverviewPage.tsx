@@ -8,12 +8,17 @@ import { BroadcastControls } from '@/features/broadcasts/BroadcastActions'
 import { isActive, useBroadcasts } from '@/features/broadcasts/api'
 import { useDestinations } from '@/features/destinations/api'
 import { useSources } from '@/features/sources/api'
+import { useSchedules } from '@/features/schedules/api'
+import { useServers } from '@/features/servers/api'
 import { useNow } from '@/hooks/use-realtime'
 import { api } from '@/lib/api'
-import { formatBitrate, formatDuration, timeMs } from '@/lib/format'
+import { format } from 'date-fns'
+import { formatBitrate, formatDuration, parseTime, timeAgo, timeMs } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useLive } from '@/stores/live'
 import type { SystemInfo } from '@/types/api'
+
+const EVENT_WORDS: Record<string, string> = { live: 'went live', recovered: 'recovered', starting: 'is starting', stopping: 'is stopping', stopped: 'stopped', failed: 'failed', reconnecting: 'is reconnecting' }
 
 interface Capabilities { version: string; encoders: string[]; rtmps: boolean; active_runs: number; max_runs: number }
 
@@ -25,6 +30,12 @@ export function OverviewPage() {
   const info = useQuery({ queryKey: ['system', 'info'], queryFn: () => api.get<SystemInfo>('system/info') })
   const caps = useQuery({ queryKey: ['system', 'capabilities'], queryFn: () => api.get<Capabilities>('system/capabilities'), retry: false })
   const live = useLive((s) => s.progress)
+  const servers = useServers()
+  const schedules = useSchedules()
+  const recent = useQuery({ queryKey: ['events', 'recent'], queryFn: () => api.get<{ id: number; broadcast_id: string; broadcast_name: string; type: string; data: Record<string, unknown>; created_at: string }[]>('events/recent'), refetchInterval: 15_000 })
+  const local = servers.data?.find((s) => s.kind === 'local')
+  const upcoming = (schedules.data ?? []).filter((s) => s.next_run_at && s.enabled).sort((a, b) => a.next_run_at!.localeCompare(b.next_run_at!)).slice(0, 5)
+  const bname = (id: string) => broadcasts.data?.find((b) => b.id === id)?.name ?? 'Broadcast'
   const now = useNow()
 
   const list = broadcasts.data ?? []
@@ -54,7 +65,7 @@ export function OverviewPage() {
             { label: 'On air', value: liveCount.toString(), tone: liveCount > 0 ? 'text-status-live' : '' },
             { label: 'Failed', value: failed.toString(), tone: failed > 0 ? 'text-status-fail' : '' },
             { label: 'Outgoing bitrate', value: formatBitrate(totalBitrate), tone: '' },
-            { label: 'Server capacity', value: caps.data ? `${caps.data.active_runs} of ${caps.data.max_runs}` : '—', tone: '' },
+            { label: 'CPU / memory', value: local?.metrics ? `${local.metrics.cpu_percent.toFixed(0)}% / ${((local.metrics.ram_used_bytes / (local.metrics.ram_total_bytes || local.ram_total_bytes)) * 100).toFixed(0)}%` : '—', tone: local?.metrics && local.metrics.cpu_percent > 90 ? 'text-status-warn' : '' },
           ].map((t) => (
             <div key={t.label} className="border-r border-b border-border px-5 py-4 md:border-b-0 [&:nth-child(2n)]:border-r-0 md:[&:nth-child(2n)]:border-r md:last:border-r-0">
               <dt className="text-xs text-muted-foreground">{t.label}</dt>
@@ -113,6 +124,29 @@ export function OverviewPage() {
                 </ol>
               </section>
             )}
+            <section aria-labelledby="upcoming" className="rounded-lg border border-border bg-surface">
+              <h2 id="upcoming" className="border-b border-border px-5 py-3 text-base font-medium">Coming up</h2>
+              {!upcoming.length ? <p className="px-5 py-4 text-sm text-muted-foreground">Nothing scheduled. <Link to="/schedules" className="underline">Add a schedule</Link></p> : (
+                <ul>{upcoming.map((s) => (
+                  <li key={s.id} className="flex items-center justify-between gap-3 border-b border-border px-5 py-2.5 text-[0.8125rem] last:border-b-0">
+                    <span className="truncate">{bname(s.broadcast_id)}</span>
+                    <span className="tabular shrink-0 text-muted-foreground">{format(parseTime(s.next_run_at!), 'EEE HH:mm')}</span>
+                  </li>))}
+                </ul>
+              )}
+            </section>
+            <section aria-labelledby="recent" className="rounded-lg border border-border bg-surface">
+              <h2 id="recent" className="border-b border-border px-5 py-3 text-base font-medium">Recent events</h2>
+              {!recent.data?.length ? <p className="px-5 py-4 text-sm text-muted-foreground">No events yet.</p> : (
+                <ul className="max-h-72 overflow-y-auto">{recent.data.slice(0, 12).map((e) => (
+                  <li key={e.id} className="border-b border-border px-5 py-2 text-[0.8125rem] last:border-b-0">
+                    <Link to={`/broadcasts/${e.broadcast_id}`} className="font-medium hover:text-brand">{e.broadcast_name}</Link>{' '}
+                    <span className={cn(e.type === 'failed' ? 'text-status-fail' : e.type === 'reconnecting' ? 'text-status-warn' : 'text-muted-foreground')}>{EVENT_WORDS[e.type] ?? e.type}</span>
+                    <span className="block text-2xs text-subtle-foreground">{timeAgo(e.created_at)}</span>
+                  </li>))}
+                </ul>
+              )}
+            </section>
             <section aria-labelledby="system" className="rounded-lg border border-border bg-surface">
               <h2 id="system" className="border-b border-border px-5 py-3 text-base font-medium">This server</h2>
               <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2.5 px-5 py-4 text-[0.8125rem]">

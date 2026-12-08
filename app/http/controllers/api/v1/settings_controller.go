@@ -1,0 +1,69 @@
+package v1
+
+import (
+	"encoding/json"
+
+	"github.com/goravel/framework/contracts/http"
+
+	"streamly/app/facades"
+	"streamly/app/http/api"
+	"streamly/app/platform"
+	"streamly/app/services"
+)
+
+type SettingsController struct{}
+
+func NewSettingsController() *SettingsController { return &SettingsController{} }
+
+func (c *SettingsController) Index(ctx http.Context) http.Response {
+	p := platform.Get()
+	cfg := facades.Config()
+	return api.Data(ctx, http.StatusOK, http.Json{
+		"settings": services.Settings(),
+		// Server configuration comes from the environment; shown read-only.
+		"environment": http.Json{
+			"ffmpeg_path": p.FFmpegPath, "ffprobe_path": p.FFprobePath, "media_root": p.MediaRoot,
+			"stop_grace_seconds": int(p.StopGrace.Seconds()), "max_concurrent_runs": p.MaxRuns,
+			"egress_allow": cfg.Get("streamly.egress_allow"), "session_lifetime_minutes": cfg.GetInt("session.lifetime"),
+			"app_url": cfg.GetString("http.url"), "mail_configured": cfg.GetString("mail.host") != "",
+		},
+	})
+}
+
+func (c *SettingsController) Update(ctx http.Context) http.Response {
+	var body struct {
+		Value json.RawMessage `json:"value"`
+	}
+	if res, ok := bind(ctx, &body); !ok {
+		return res
+	}
+	v, err := services.SaveSetting(ctx.Request().Route("key"), body.Value, userID(ctx))
+	if err != nil {
+		return fail(ctx, err)
+	}
+	services.NewAuditService().Record(ctx, services.AuditEntry{ActorID: userID(ctx), Action: "settings.updated", SubjectType: "setting",
+		Changes: map[string]any{"key": ctx.Request().Route("key")}})
+	return api.Data(ctx, http.StatusOK, v)
+}
+
+func (c *SettingsController) Export(ctx http.Context) http.Response {
+	f, err := services.ExportBroadcasts()
+	if err != nil {
+		return fail(ctx, err)
+	}
+	b, _ := json.MarshalIndent(f, "", "  ")
+	ctx.Response().Header("Content-Disposition", `attachment; filename="streamly-broadcasts.json"`)
+	return ctx.Response().Data(http.StatusOK, "application/json", b)
+}
+
+func (c *SettingsController) Import(ctx http.Context) http.Response {
+	var f services.ExportFile
+	if res, ok := bind(ctx, &f); !ok {
+		return res
+	}
+	results, err := services.ImportBroadcasts(f, userID(ctx))
+	if err != nil {
+		return fail(ctx, err)
+	}
+	return api.List(ctx, results, nil)
+}

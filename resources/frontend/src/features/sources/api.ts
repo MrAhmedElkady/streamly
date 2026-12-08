@@ -23,6 +23,7 @@ function toPayload(v: SourceFormValues) {
     type: v.type,
     url: v.type === 'file' ? '' : v.url,
     file_path: v.type === 'file' ? v.file_path : '',
+    asset_ids: v.type === 'playlist' ? v.asset_ids : [],
     options: { timeout_seconds: v.timeout_seconds, reconnect: v.reconnect, loop: v.loop },
   }
 }
