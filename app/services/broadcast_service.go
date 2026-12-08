@@ -389,8 +389,9 @@ func (s *BroadcastService) start(id, trigger, userID string, attempt int) (*mode
 	if target != "" && target != s.p.LocalServerID() {
 		_ = facades.Orm().Query().Raw(`SELECT max_concurrent_runs FROM streaming_servers WHERE id = ?`, target).Scan(&limit)
 	}
+	limitErr := &ConflictError{Message: fmt.Sprintf("That server is already running its limit of %d broadcasts.", limit)}
 	if runner.ActiveCount() >= limit {
-		return nil, &ConflictError{Message: fmt.Sprintf("That server is already running its limit of %d broadcasts.", limit)}
+		return nil, limitErr // cheap early answer; the transaction below is authoritative
 	}
 
 	var (
@@ -439,6 +440,20 @@ func (s *BroadcastService) start(id, trigger, userID string, attempt int) (*mode
 		}
 		if serverID != "" {
 			run.ServerID = &serverID
+			// Concurrency limit, race-free: concurrent starts for one server
+			// queue on its row lock and count each other's committed runs.
+			// (Checking the engine alone let 5 simultaneous starts past a
+			// limit of 3 in the Phase 7 load test.)
+			if _, err := tx.Exec(`SELECT 1 FROM streaming_servers WHERE id = ? FOR UPDATE`, serverID); err != nil {
+				return err
+			}
+			var active int64
+			if err := tx.Raw(`SELECT count(*) FROM broadcast_runs WHERE server_id = ? AND status IN ('starting','live','reconnecting','stopping')`, serverID).Scan(&active); err != nil {
+				return err
+			}
+			if active >= int64(limit) {
+				return limitErr
+			}
 		}
 		if err := tx.Create(run); err != nil {
 			if strings.Contains(err.Error(), "broadcast_runs_one_active") {
@@ -590,7 +605,7 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 		if p := byID[order[0]]; p != nil && p.Video.FPS > 0 {
 			fps = p.Video.FPS
 		}
-		dir := filepath.Join(s.p.MediaRoot, "..", "overlay-runs", runID)
+		dir := s.overlayRunDir(runID)
 		var err error
 		if compiled, err = Overlays().Compile(*b.OverlayTemplateID, dir, fps); err != nil {
 			return broadcast.RunSpec{}, err
@@ -680,7 +695,7 @@ func (s *BroadcastService) restoreOverlay(broadcastID string) *runOverlay {
 	if err := facades.Orm().Query().Where("broadcast_id", broadcastID).Where("status IN ?", []string{"starting", "live", "reconnecting"}).First(&run); err != nil || run.ID == "" {
 		return nil
 	}
-	dir := filepath.Join(s.p.MediaRoot, "..", "overlay-runs", run.ID)
+	dir := s.overlayRunDir(run.ID)
 	b, err := os.ReadFile(filepath.Join(dir, "live.json"))
 	if err != nil {
 		return nil
@@ -707,6 +722,34 @@ func (s *BroadcastService) forgetOverlay(runID string) {
 	s.mu.Unlock()
 	if o != nil {
 		_ = os.RemoveAll(o.dir)
+	}
+	// Also by path: after a restart the map is empty, but the run's
+	// directory from before is still on disk.
+	_ = os.RemoveAll(s.overlayRunDir(runID))
+}
+
+func (s *BroadcastService) overlayRunDir(runID string) string {
+	return filepath.Join(s.p.MediaRoot, "..", "overlay-runs", runID)
+}
+
+// sweepOverlayDirs removes render directories of runs that are no longer
+// active (left behind by crashes before this cleanup existed).
+func (s *BroadcastService) sweepOverlayDirs() {
+	root := filepath.Join(s.p.MediaRoot, "..", "overlay-runs")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	var active []string
+	_ = facades.Orm().Query().Raw(`SELECT id::text FROM broadcast_runs WHERE ended_at IS NULL`).Scan(&active)
+	keep := make(map[string]bool, len(active))
+	for _, id := range active {
+		keep[id] = true
+	}
+	for _, e := range entries {
+		if e.IsDir() && !keep[e.Name()] {
+			_ = os.RemoveAll(filepath.Join(root, e.Name()))
+		}
 	}
 }
 
@@ -1109,7 +1152,11 @@ func (s *BroadcastService) finishRun(runID, broadcastID string, outcome broadcas
 		}
 
 		next = outcome
-		if outcome == broadcast.Failed && policy.Enabled {
+		if reason == "shutdown" {
+			// Streamly restarted, the broadcast did not fail: resume it
+			// regardless of its recovery policy, as attempt 1.
+			next, delay, nextTry = broadcast.Reconnecting, time.Second, 1
+		} else if outcome == broadcast.Failed && policy.Enabled {
 			nextTry = attempt + 1
 			if wentLive && policy.ResetAfterSecs > 0 && uptime >= time.Duration(policy.ResetAfterSecs)*time.Second {
 				nextTry = 2 // it ran long enough: start counting again
@@ -1196,6 +1243,18 @@ func (s *BroadcastService) Shutdown(ctx context.Context) {
 		delete(s.recovery, id)
 	}
 	s.mu.Unlock()
+	// Mark the runs first, synchronously: the process may exit before the
+	// exit hooks finish, and the next boot needs to tell a clean shutdown
+	// from a crash. The runs stay active so that boot restarts them.
+	if active := s.engine().Active(); len(active) > 0 {
+		ids := make([]string, 0, len(active))
+		for _, a := range active {
+			ids = append(ids, a.RunID)
+		}
+		if _, err := facades.Orm().Query().Exec(`UPDATE broadcast_runs SET end_reason = 'shutdown' WHERE id IN ? AND ended_at IS NULL AND status <> 'stopping'`, ids); err != nil {
+			s.p.Logger.Error("mark runs for shutdown", "error", err)
+		}
+	}
 	s.engine().StopAll(ctx)
 }
 
@@ -1243,6 +1302,11 @@ func (s *BroadcastService) Reconcile(startup bool) {
 			s.finishRun(run.ID, run.BroadcastID, broadcast.Stopped, "user_stop", "", false, 0, run.Attempt)
 			continue
 		}
+		if run.EndReason != nil && *run.EndReason == "shutdown" {
+			s.p.Logger.Info("reconcile: resuming run stopped by shutdown", "run_id", run.ID, "broadcast_id", run.BroadcastID)
+			s.finishRun(run.ID, run.BroadcastID, broadcast.Stopped, "shutdown", "", false, 0, 0)
+			continue
+		}
 		s.p.Logger.Warn("reconcile: run lost its process", "run_id", run.ID, "broadcast_id", run.BroadcastID)
 		s.finishRun(run.ID, run.BroadcastID, broadcast.Failed, "node_lost", "The FFmpeg process was lost (Streamly restarted or the process was killed).", false, 0, 0)
 	}
@@ -1261,6 +1325,7 @@ func (s *BroadcastService) Reconcile(startup bool) {
 
 	// 3. Broadcasts stuck in reconnecting with no timer (e.g. after a restart).
 	if startup {
+		s.sweepOverlayDirs()
 		var stuck []models.Broadcast
 		_ = facades.Orm().Query().Where("status", "reconnecting").Find(&stuck)
 		for _, b := range stuck {

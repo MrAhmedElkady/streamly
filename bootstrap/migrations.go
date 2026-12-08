@@ -15,5 +15,6 @@ func Migrations() []schema.Migration {
 		&migrations.M20261208000004CreateMediaAndOverlayTables{},
 		&migrations.M20261208000005CreateOperationsTables{},
 		&migrations.M20261208000006CreateEnrollmentTokens{},
+		&migrations.M20261208000007AllowShutdownEndReason{},
 	}
 }

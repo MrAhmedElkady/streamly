@@ -351,9 +351,9 @@ lists) to its local copies. Engine events from the agent (`run.live`, `run.progr
 | Path traversal | Assets addressed by ID; paths built from content hashes, never from user file names; every resolved path must stay under the storage root |
 | Malicious uploads | Size limits, MIME sniffing on content (not extension), image re-encode for thumbnails, SVG accepted only after sanitizing (no scripts, no external refs) and rasterized before FFmpeg sees it |
 | Stream key exposure | Encrypted at rest; write-only in the API (responses show `has_stream_key` and a masked suffix); redacted from logs. **Known limitation**: the key is in FFmpeg's argv, readable from `/proc` by the same user or root — production guide requires a dedicated user and `/proc` mounted with `hidepid=2` |
-| Session abuse | HttpOnly cookies, CSRF, login throttling, session rotation on login |
+| Session abuse | HttpOnly cookies, CSRF, login throttling, session rotation on login. Rate limits key on `api.ClientIP`, which believes `X-Forwarded-For` only from `STREAMLY_TRUSTED_PROXIES`. Gin's default trusts it from anyone; that allowed a limit bypass, found in Phase 7 |
 | Privilege | RBAC through `Gate`, checked in services as well as routes |
-| Runaway resources | Per-node max concurrent runs; FFmpeg under rlimits and optional cgroup (systemd slice) CPU/memory limits |
+| Runaway resources | Per-node max concurrent runs, enforced under a row lock on the server so concurrent starts cannot exceed it; FFmpeg under rlimits. Optional cgroup (systemd slice) CPU/memory limits are not yet shipped |
 | Accountability | `audit_logs` for every mutating action and auth event |
 
 ---
@@ -399,8 +399,34 @@ The browser preview and FFmpeg output must match. To make that possible:
    Phase 3 spike; if it fails, HLS sources are relayed by Streamly itself.
 2. Exact preview/output parity for text depends on identical fonts and
    rasterization; small sub-pixel differences are expected.
-3. Until the shim lands (Phase 7), restarting the control plane on a
-   single-server install interrupts streams for a few seconds.
+3. Restarting the control plane stops local runs cleanly and resumes them on
+   boot: a gap of about 5 s, measured. Runs on an agent (which can be on the same
+   machine) are not interrupted. This replaced the planned FFmpeg shim; see
+   `docs/deployment.md#zero-gap-restarts`.
 4. Stream keys in FFmpeg argv (see §10).
 5. Statistics retention: `broadcast_statistics` is kept at 10s resolution for
    30 days, then downsampled; TimescaleDB is optional, not required.
+6. Four OpenTelemetry advisories remain until Goravel moves past otel/log
+   v0.20. They are reachable only when OTEL exporters are enabled.
+7. The full `streamly` binary needs `APP_KEY` even for `streamly agent`,
+   because Goravel checks it in a package init. Agent machines use
+   `cmd/streamly-agent`.
+
+## 13. Production operations (Phase 7)
+
+- **Health:** `/api/health/live` (process), `/api/health/ready` (database,
+  Redis, FFmpeg, not draining), `/metrics` (Prometheus format, bearer token).
+- **Background jobs** run through `obs.Track`. Each iteration records its
+  duration and last success, and a panic is recovered and counted instead of
+  stopping the loop.
+- **Shutdown:** SIGTERM marks local runs `end_reason = 'shutdown'` before
+  stopping them. Boot then resumes them as attempt 1 regardless of the
+  recovery policy, and records them as `stopped/shutdown`, not as failures.
+- **Dependency outages:** a probe pings Redis every 2 s. While Redis is down,
+  `RequireDependencies` answers 503 ahead of the session store and the rate
+  limiter, so requests don't hang. A PostgreSQL outage does not interrupt
+  running streams; the loops log, carry on, and recover when it returns.
+- **Concurrency limit:** the start transaction locks the server's row and
+  counts its active runs.
+- See `docs/runbooks.md`, `docs/failure-drills.md`, `docs/load-test.md`,
+  `docs/deployment.md`.

@@ -24,6 +24,7 @@ import (
 
 type Platform struct {
 	Policy *security.Policy
+	Redis  *redis.Client
 	Hub    *realtime.Hub
 	Logger *slog.Logger
 
@@ -70,14 +71,21 @@ func build() (*Platform, error) {
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})).With("component", "streamly")
 
+	// Short timeouts: this client carries realtime fan-out and the health
+	// probe, both of which should fail fast rather than queue up.
 	rdb := redis.NewClient(&redis.Options{
-		Addr:     fmt.Sprintf("%s:%d", cfg.GetString("database.redis.default.host", "127.0.0.1"), cfg.GetInt("database.redis.default.port", 6379)),
-		Password: cfg.GetString("database.redis.default.password", ""),
-		DB:       cfg.GetInt("database.redis.default.database", 0),
+		Addr:         fmt.Sprintf("%s:%d", cfg.GetString("database.redis.default.host", "127.0.0.1"), cfg.GetInt("database.redis.default.port", 6379)),
+		Password:     cfg.GetString("database.redis.default.password", ""),
+		DB:           cfg.GetInt("database.redis.default.database", 0),
+		DialTimeout:  time.Second,
+		ReadTimeout:  2 * time.Second,
+		WriteTimeout: 2 * time.Second,
+		MaxRetries:   1,
 	})
 
 	return &Platform{
 		Policy:      policy,
+		Redis:       rdb,
 		Hub:         realtime.NewHub(realtime.NewRedisBroker(rdb), logger),
 		Logger:      logger,
 		FFmpegPath:  cfg.GetString("streamly.ffmpeg_path", "ffmpeg"),

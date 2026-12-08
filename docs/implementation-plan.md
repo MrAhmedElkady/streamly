@@ -202,16 +202,85 @@ Decisions:
 
 ---
 
-## Phase 7 — Production readiness
+## Phase 7 — Production readiness ✅
 
-1. FFmpeg shim for restart-safe streams; zero-downtime upgrades.
-2. Security review (authz matrix tests, SSRF tests, upload fuzzing), dependency audit.
-3. Load tests: N concurrent runs per node, WS fan-out with many clients.
-4. Failure drills: node loss, Redis loss, Postgres failover, disk full.
-5. Deployment: systemd units (with slice limits), Docker image, `hidepid=2`,
-   nftables egress rules, TLS; backup/restore of Postgres + media.
-6. Observability: Prometheus metrics endpoint, OpenTelemetry traces
-   (Goravel telemetry provider), runbooks.
+**Security**
+- Authorization matrix test (`tests/feature/authz_matrix_test.go`). It walks
+  every registered `/api/v1` route. Without a session everything except
+  csrf/login returns 401 or 419. A viewer gets 403 on every mutation.
+- Fuzz tests on SSRF `CheckIP`, `FilterValue`, `ValidateSVG` and `Sniff`.
+  Each one checks a stated property against an independent check (an oracle),
+  not just that nothing crashes. **Found and fixed:**
+  - IPv6 addresses with a zone (`fd00:ec2::254%eth0`) bypassed the SSRF block list.
+  - `url()` inside SVG `<style>` text was not checked, and CSS escapes could
+    hide `url(`.
+- `X-Forwarded-For` spoofing bypassed the rate limits. Gin trusts the header
+  from anyone, so each forged address got its own bucket. Fixed with
+  `api.ClientIP` and `STREAMLY_TRUSTED_PROXIES`.
+- `GET /settings` returned server paths and the egress allow-list to every role;
+  that block is now limited to settings.manage.
+- Dependency audit: `pnpm audit` is clean. `govulncheck` found 31 issues;
+  Go 1.26.11 (`toolchain` in go.mod) plus pgx, x/net, x/text, grpc and quic-go
+  upgrades fixed 27. **The 4 that remain are in OpenTelemetry:** Goravel
+  1.18.1, the latest release, pins otel/log v0.20, and the patched v0.21 is
+  API-incompatible. They are reachable only when `OTEL_*_EXPORTER` is set,
+  which is off by default.
+
+**Observability**
+- `/api/health/live`, `/api/health/ready`, and `/metrics` in Prometheus
+  format behind a bearer token.
+- Job health for every background loop. A panic inside a job is now
+  recovered and counted instead of killing the loop.
+- `deploy/prometheus/alerts.yml`, with one runbook per alert in `docs/runbooks.md`.
+
+**Failure drills** (`docs/failure-drills.md`)
+- SIGTERM, SIGKILL, PostgreSQL down, Redis down, FFmpeg killed.
+- **Found and fixed:**
+  - A graceful restart was recorded as `failed/node_lost` and didn't resume
+    broadcasts whose recovery policy was off. Fixed with migration 000007 and
+    the shutdown marker.
+  - API requests hung for 60 s while Redis was down. They now get a 503
+    within 1 ms.
+  - Overlay render directories leaked after crashes.
+
+**Load** (`docs/load-test.md`, `tools/wsload`)
+- 2,000 WebSocket clients: p99 147 ms, 239 MB RSS.
+- 5 concurrent encodes at speed ≥ 1.04.
+- **Found and fixed:** concurrent starts exceeded `STREAMLY_MAX_CONCURRENT_RUNS`
+  (5 started against a limit of 3). The limit is now checked under a row lock.
+
+**Deployment** (`docs/deployment.md`, `deploy/`)
+- Docker image on a Debian 13 base, because Alpine's FFmpeg has no librsvg.
+- A hardened systemd unit for the control plane and one for the agent.
+- Caddy for TLS, a Compose stack, and backup and restore scripts. Both
+  scripts were tested end to end against the dev database.
+- **Found and fixed:** Goravel checks `APP_KEY` inside a package `init`, so
+  `streamly agent` could not start on a machine without one. Agents now ship
+  as a separate `streamly-agent` binary that doesn't link Goravel.
+
+**API and frontend**
+- OpenAPI covers all 84 operations. It is generated from `routes/web.go`, and
+  a feature test fails on drift.
+- Every route except the overview is lazy-loaded. The initial JS went from
+  714 kB to 615 kB, and charts (405 kB) and forms (133 kB) load on demand.
+
+**Decided instead of building**
+- *FFmpeg shim for restart-safe streams.* An agent on the same machine gives
+  zero-gap control-plane upgrades with code that already exists and has been
+  tested. A local control-plane restart costs about 5 s, measured. Documented
+  in `docs/deployment.md#zero-gap-restarts`.
+
+**Not done (open)**
+- Disk-full drill. The disk alert exists; how a run behaves when its log
+  write fails is untested.
+- `hidepid=2`, nftables egress rules and systemd slice CPU limits. The
+  egress proxy already enforces SSRF rules in-process; these would be defence
+  in depth.
+- OpenTelemetry traces. Goravel's provider is configured but off, and is
+  blocked by the otel/log pin above.
+- Stream keys still appear in FFmpeg's argv, visible to local users through
+  `ps`. Running the service under its own user limits the exposure;
+  `hidepid=2` would close it.
 
 ---
 

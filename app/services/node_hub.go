@@ -105,6 +105,13 @@ func (h *NodeHub) get(id string) *RemoteNode {
 // Connected reports whether a remote server has a live connection.
 func (h *NodeHub) Connected(id string) bool { return h.get(id) != nil }
 
+// ConnectedCount is the number of agents connected to this control plane.
+func (h *NodeHub) ConnectedCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.nodes)
+}
+
 // ---- enrollment
 
 func hashToken(t string) string {

@@ -1,0 +1,68 @@
+# Prometheus alerting rules for Streamly. Each alert links to its runbook in
+# docs/runbooks.md. Scrape config: see docs/deployment.md.
+groups:
+  - name: streamly
+    rules:
+      - alert: StreamlyDown
+        expr: up{job="streamly"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Streamly on {{ $labels.instance }} is not answering scrapes"
+          runbook: "docs/runbooks.md#streamlydown"
+
+      - alert: StreamlyNotReady
+        expr: streamly_ready == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Streamly on {{ $labels.instance }} reports not ready"
+          runbook: "docs/runbooks.md#streamlynotready"
+
+      - alert: StreamlyDependencyDown
+        expr: streamly_dependency_up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.dependency }} is unreachable from Streamly"
+          runbook: "docs/runbooks.md#streamlydependencydown"
+
+      - alert: StreamlyJobStalled
+        # Loops tick every 5–30 s; prune runs hourly and is excluded.
+        expr: time() - streamly_job_last_success_time_seconds{job!="prune"} > 120
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Background job {{ $labels.job }} has not succeeded for 2 minutes"
+          runbook: "docs/runbooks.md#streamlyjobstalled"
+
+      - alert: StreamlyJobPanics
+        expr: increase(streamly_job_failures_total[10m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Background job {{ $labels.job }} panicked"
+          runbook: "docs/runbooks.md#streamlyjobpanics"
+
+      - alert: StreamlyEncoderSlow
+        # Below real time for 2 minutes: viewers will see buffering.
+        expr: streamly_run_speed < 0.95 and streamly_run_speed > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Broadcast {{ $labels.broadcast_id }} encodes slower than real time"
+          runbook: "docs/runbooks.md#streamlyencoderslow"
+
+      - alert: StreamlyDestinationFlapping
+        expr: increase(streamly_output_reconnects_total[15m]) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: "Destination {{ $labels.destination_id }} reconnected 3+ times in 15 minutes"
+          runbook: "docs/runbooks.md#streamlydestinationflapping"
+
+      - alert: StreamlyServerOffline
+        expr: streamly_servers{status="offline"} > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} streaming server(s) offline"
+          runbook: "docs/runbooks.md#streamlyserveroffline"

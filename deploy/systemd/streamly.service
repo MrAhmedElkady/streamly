@@ -1,0 +1,42 @@
+# Streamly control plane (and local streaming server).
+# Install: see docs/deployment.md. Configuration: /etc/streamly/streamly.env
+[Unit]
+Description=Streamly live streaming control plane
+Documentation=file:///opt/streamly/docs/deployment.md
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=streamly
+Group=streamly
+WorkingDirectory=/var/lib/streamly
+EnvironmentFile=/etc/streamly/streamly.env
+ExecStart=/opt/streamly/streamly
+Restart=on-failure
+RestartSec=3
+
+# Streamly stops its FFmpeg runs itself on SIGTERM (SIGINT to each, SIGKILL
+# after STREAMLY_STOP_GRACE_SECONDS) and records them as "shutdown" so the
+# next start resumes them. KillMode=mixed sends SIGTERM only to Streamly and
+# SIGKILLs whatever is left in the cgroup after TimeoutStopSec.
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=45
+
+# Hardening. FFmpeg needs network and the storage directory, nothing else.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/streamly
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

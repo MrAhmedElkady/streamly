@@ -6,6 +6,7 @@ import (
 
 	"streamly/app/platform"
 	"streamly/app/services"
+	"streamly/internal/obs"
 )
 
 // EngineRunner starts Streamly's background machinery with the HTTP server:
@@ -29,6 +30,31 @@ func (r *EngineRunner) Run() error {
 	}
 	bs.Reconcile(true)
 
+	// Redis probe: the API guard turns requests away immediately while it
+	// is down, instead of letting them hang on the session store.
+	go func() {
+		t := time.NewTicker(2 * time.Second)
+		defer t.Stop()
+		for {
+			ctx, cancel := context.WithTimeout(r.ctx, time.Second)
+			err := p.Redis.Ping(ctx).Err()
+			cancel()
+			if up := err == nil; up != obs.DependencyUp("redis") {
+				if up {
+					p.Logger.Info("redis reachable again")
+				} else {
+					p.Logger.Error("redis unreachable: API answers 503 until it is back", "error", err)
+				}
+				obs.SetDependency("redis", up)
+			}
+			select {
+			case <-t.C:
+			case <-r.ctx.Done():
+				return
+			}
+		}
+	}()
+
 	go func() {
 		reconcile := time.NewTicker(30 * time.Second)
 		heartbeat := time.NewTicker(5 * time.Second)
@@ -40,19 +66,22 @@ func (r *EngineRunner) Run() error {
 		defer schedules.Stop()
 		defer offline.Stop()
 		defer prune.Stop()
-		services.Heartbeat()
+		// Each iteration goes through obs.Track: its health shows on /metrics
+		// and a panic in one job is logged instead of stopping the loop.
+		job := func(name string, fn func()) { obs.Track(name, p.Logger, fn) }
+		job("heartbeat", func() { services.Heartbeat() })
 		for {
 			select {
 			case <-reconcile.C:
-				bs.Reconcile(false)
+				job("reconcile", func() { bs.Reconcile(false) })
 			case <-heartbeat.C:
-				services.Heartbeat()
+				job("heartbeat", func() { services.Heartbeat() })
 			case <-schedules.C:
-				services.Schedules().Tick()
+				job("schedules", services.Schedules().Tick)
 			case <-offline.C:
-				services.Notify().CheckOfflineServers()
+				job("offline_check", services.Notify().CheckOfflineServers)
 			case <-prune.C:
-				services.PruneHeartbeats()
+				job("prune", services.PruneHeartbeats)
 			case <-r.ctx.Done():
 				return
 			}
@@ -62,9 +91,14 @@ func (r *EngineRunner) Run() error {
 }
 
 func (r *EngineRunner) Shutdown() error {
+	obs.SetDraining()
+	log := platform.Get().Logger
+	t0 := time.Now()
+	log.Info("shutdown: stopping local runs")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	services.Broadcasts().Shutdown(ctx)
+	log.Info("shutdown: runs stopped", "took", time.Since(t0).String())
 	services.MarkLocalServerOffline()
 	if r.cancel != nil {
 		r.cancel()

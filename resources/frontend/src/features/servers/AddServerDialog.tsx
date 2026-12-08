@@ -15,8 +15,8 @@ export function AddServerDialog() {
   if (!can) return null
   // In development the SPA runs on Vite (:5173) and agents talk to Goravel (:3000).
   const origin = import.meta.env.DEV ? window.location.origin.replace(':5173', ':3000') : window.location.origin
-  const enroll = token ? `./streamly agent enroll --server ${origin} --token ${token.token} --name edge-1` : ''
-  const run = './streamly agent run'
+  const enroll = token ? `./streamly-agent enroll --server ${origin} --token ${token.token} --name edge-1` : ''
+  const run = './streamly-agent run'
   const create = async () => {
     try {
       setToken(await api.post('servers/enrollment-tokens'))
@@ -44,7 +44,7 @@ export function AddServerDialog() {
         <DialogHeader>
           <DialogTitle>Add a remote server</DialogTitle>
           <DialogDescription>
-            Copy the Streamly binary to the server (it needs FFmpeg, not a database), then run these commands there. The server connects out to this
+            Copy the <code className="font-mono text-xs">streamly-agent</code> binary to the server (it needs FFmpeg, not a database), then run these commands there. The server connects out to this
             installation, so it needs no open ports.
           </DialogDescription>
         </DialogHeader>

@@ -1,0 +1,29 @@
+# Streamly remote streaming server (agent). Enroll first:
+#   sudo -u streamly /opt/streamly/streamly-agent enroll --config /var/lib/streamly-agent/config.json \
+#        --server https://streamly.example.com --token <token from Servers → Add server>
+[Unit]
+Description=Streamly streaming agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=streamly
+Group=streamly
+WorkingDirectory=/var/lib/streamly-agent
+ExecStart=/opt/streamly/streamly-agent run --config /var/lib/streamly-agent/config.json
+Restart=always
+RestartSec=3
+KillMode=mixed
+TimeoutStopSec=45
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/streamly-agent
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

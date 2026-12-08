@@ -35,6 +35,15 @@ func init() {
 
 		// Maximum concurrent runs on this node.
 		"max_concurrent_runs": config.Env("STREAMLY_MAX_CONCURRENT_RUNS", 10),
+		// Requests per minute per client IP across the API (login has its own, stricter limit).
+		"api_rate_per_minute": config.Env("STREAMLY_API_RATE_PER_MINUTE", 600),
+
+		// Reverse proxies whose X-Forwarded-For is believed (IPs or CIDRs, comma
+		// separated). Empty: the socket address is the client, headers ignored.
+		"trusted_proxies": splitList(cast.ToString(config.Env("STREAMLY_TRUSTED_PROXIES", ""))),
+
+		// Bearer token for GET /metrics (Prometheus). Empty disables the endpoint.
+		"metrics_token": config.Env("STREAMLY_METRICS_TOKEN", ""),
 	})
 }
 

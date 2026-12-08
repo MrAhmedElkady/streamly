@@ -5,6 +5,7 @@ import (
 
 	"github.com/goravel/framework/contracts/http"
 
+	"streamly/app/authz"
 	"streamly/app/facades"
 	"streamly/app/http/api"
 	"streamly/app/platform"
@@ -16,18 +17,23 @@ type SettingsController struct{}
 func NewSettingsController() *SettingsController { return &SettingsController{} }
 
 func (c *SettingsController) Index(ctx http.Context) http.Response {
+	out := http.Json{"settings": services.Settings()}
+	// Server paths and the egress allow-list are only shown to people who
+	// manage the system: to everyone else they are just reconnaissance.
+	granted, _ := ctx.Value(api.PermissionsKey).([]string)
+	if !authz.Allows(granted, "settings.manage") {
+		return api.Data(ctx, http.StatusOK, out)
+	}
 	p := platform.Get()
 	cfg := facades.Config()
-	return api.Data(ctx, http.StatusOK, http.Json{
-		"settings": services.Settings(),
-		// Server configuration comes from the environment; shown read-only.
-		"environment": http.Json{
-			"ffmpeg_path": p.FFmpegPath, "ffprobe_path": p.FFprobePath, "media_root": p.MediaRoot,
-			"stop_grace_seconds": int(p.StopGrace.Seconds()), "max_concurrent_runs": p.MaxRuns,
-			"egress_allow": cfg.Get("streamly.egress_allow"), "session_lifetime_minutes": cfg.GetInt("session.lifetime"),
-			"app_url": cfg.GetString("http.url"), "mail_configured": cfg.GetString("mail.host") != "",
-		},
-	})
+	// Server configuration comes from the environment; shown read-only.
+	out["environment"] = http.Json{
+		"ffmpeg_path": p.FFmpegPath, "ffprobe_path": p.FFprobePath, "media_root": p.MediaRoot,
+		"stop_grace_seconds": int(p.StopGrace.Seconds()), "max_concurrent_runs": p.MaxRuns,
+		"egress_allow": cfg.Get("streamly.egress_allow"), "session_lifetime_minutes": cfg.GetInt("session.lifetime"),
+		"app_url": cfg.GetString("http.url"), "mail_configured": cfg.GetString("mail.host") != "",
+	}
+	return api.Data(ctx, http.StatusOK, out)
 }
 
 func (c *SettingsController) Update(ctx http.Context) http.Response {

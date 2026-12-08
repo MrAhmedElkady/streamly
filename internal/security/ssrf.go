@@ -68,7 +68,9 @@ func NewPolicy(allow []string) (*Policy, error) {
 // multicast, documentation and similar ranges (IPv4-mapped and NAT64
 // addresses are unwrapped first).
 func (p *Policy) CheckIP(ip netip.Addr) error {
-	ip = ip.Unmap()
+	// A zone (fe80::1%eth0) makes netip.Prefix.Contains return false for every
+	// prefix, which would let any zoned address through. Found by FuzzCheckIP.
+	ip = ip.WithZone("").Unmap()
 	if ip.Is6() && netip.MustParsePrefix("64:ff9b::/96").Contains(ip) {
 		b := ip.As16()
 		ip = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})

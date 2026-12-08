@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Generate docs/api/openapi.yaml from routes/web.go.
+
+Paths, methods and required permissions come from the route table, so the
+spec cannot drift from what is registered (tests/feature/openapi_test.go
+fails when a route is missing). Summaries and request bodies are kept here.
+
+    python3 tools/openapi/generate.py
+"""
+import json
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROUTES = os.path.join(ROOT, "routes", "web.go")
+OUT = os.path.join(ROOT, "docs", "api", "openapi.yaml")
+
+SUMMARIES = {
+    "GET /auth/csrf": "Get the CSRF token for this session",
+    "POST /auth/login": "Sign in with email and password",
+    "GET /auth/me": "Current user, roles and permissions",
+    "POST /auth/logout": "Sign out",
+    "GET /system/info": "Application name, environment and framework version",
+    "GET /system/capabilities": "Detected FFmpeg version, encoders, protocols and filters",
+    "GET /encoding-profiles": "Encoding profiles",
+    "GET /sources": "List sources",
+    "GET /sources/{id}": "Get a source (URL credentials redacted)",
+    "POST /sources": "Create a source",
+    "PUT /sources/{id}": "Update a source",
+    "DELETE /sources/{id}": "Delete a source",
+    "POST /sources/{id}/probe": "Probe a source with ffprobe now",
+    "GET /sources/{id}/snapshot": "Current frame of a source as JPEG (studio background)",
+    "GET /destination-platforms": "Supported platforms and their ingest URLs",
+    "GET /destinations": "List destinations (stream keys never returned)",
+    "GET /destinations/{id}": "Get a destination",
+    "POST /destinations": "Create a destination",
+    "PUT /destinations/{id}": "Update a destination",
+    "DELETE /destinations/{id}": "Delete a destination",
+    "POST /destinations/{id}/test": "Test reachability and the stream key without going live",
+    "GET /destinations/{id}/history": "Recent outputs to this destination",
+    "GET /media": "List media assets",
+    "GET /media/{id}": "Get a media asset",
+    "GET /media/{id}/file": "Download a media asset",
+    "GET /media/{id}/thumbnail": "Thumbnail of a media asset",
+    "PUT /media/{id}": "Rename or move a media asset",
+    "DELETE /media/{id}": "Delete a media asset",
+    "POST /media-uploads": "Begin a chunked upload",
+    "GET /media-uploads/{upload}": "Upload progress (bytes received)",
+    "PUT /media-uploads/{upload}": "Send one chunk (Content-Range, at most 4 MB)",
+    "POST /media-uploads/{upload}/complete": "Finish an upload: content is sniffed, validated and stored",
+    "GET /media-folders": "List media folders",
+    "POST /media-folders": "Create a media folder",
+    "PUT /media-folders/{id}": "Rename a media folder",
+    "DELETE /media-folders/{id}": "Delete an empty media folder",
+    "GET /fonts": "Fonts available to overlays, with script coverage",
+    "GET /fonts/{id}/file": "Font file (studio preview)",
+    "GET /overlay-templates": "List overlay templates",
+    "GET /overlay-templates/{id}": "Get an overlay template with its scene",
+    "POST /overlay-templates": "Create an overlay template",
+    "PUT /overlay-templates/{id}": "Update an overlay template",
+    "DELETE /overlay-templates/{id}": "Delete an overlay template",
+    "POST /overlay-templates/{id}/duplicate": "Duplicate an overlay template",
+    "POST /overlay-preview": "Render a scene to PNG with FFmpeg (the exact on-air output)",
+    "GET /servers": "Streaming servers with their latest metrics",
+    "GET /servers/{id}/metrics": "Metric history of a server",
+    "POST /servers/enrollment-tokens": "Create a one-time agent enrollment token",
+    "DELETE /servers/{id}": "Remove a remote server",
+    "GET /events/recent": "Recent broadcast events across all broadcasts",
+    "GET /schedules": "List schedules",
+    "GET /schedules/calendar": "Expanded schedule occurrences in a date range",
+    "POST /schedules": "Create a schedule",
+    "PUT /schedules/{id}": "Update a schedule",
+    "DELETE /schedules/{id}": "Delete a schedule",
+    "GET /notifications": "Notifications for the current user",
+    "POST /notifications/{id}/read": "Mark a notification read",
+    "GET /notification-channels": "List notification channels (secrets redacted)",
+    "POST /notification-channels": "Create a notification channel",
+    "PUT /notification-channels/{id}": "Update a notification channel",
+    "DELETE /notification-channels/{id}": "Delete a notification channel",
+    "POST /notification-channels/{id}/test": "Send a test notification",
+    "GET /analytics": "Totals, daily series, destination reliability and host load for a range",
+    "GET /analytics/runs.csv": "Runs in a range as CSV",
+    "GET /settings": "Settings; server environment only with settings.manage",
+    "PUT /settings/{key}": "Change one setting",
+    "GET /broadcasts-export": "Export configuration as JSON (no stream keys)",
+    "POST /broadcasts-import": "Import configuration exported by another Streamly",
+    "GET /broadcasts": "List broadcasts with live status",
+    "GET /broadcasts/{id}": "Get a broadcast",
+    "GET /broadcasts/{id}/runs": "Runs of a broadcast",
+    "GET /broadcasts/{id}/events": "Lifecycle events of a broadcast",
+    "GET /broadcasts/{id}/logs": "Recent FFmpeg log lines",
+    "GET /broadcasts/{id}/logs/download": "Full FFmpeg log of a run (?run=ID), secrets redacted",
+    "GET /broadcasts/{id}/statistics": "Bitrate, FPS and speed series",
+    "POST /broadcasts": "Create a broadcast",
+    "PUT /broadcasts/{id}": "Update a broadcast",
+    "DELETE /broadcasts/{id}": "Delete a broadcast (must be stopped)",
+    "POST /broadcasts/{id}/duplicate": "Duplicate a broadcast",
+    "POST /broadcasts/{id}/start": "Start a broadcast",
+    "POST /broadcasts/{id}/stop": "Stop a broadcast",
+    "POST /broadcasts/{id}/restart": "Restart a broadcast",
+    "GET /broadcasts/{id}/overlay-text": "Overlay texts that can change while live",
+    "PUT /broadcasts/{id}/overlay-text": "Change an overlay text while live",
+}
+
+BODIES = {
+    "POST /auth/login": "LoginInput",
+    "POST /sources": "SourceInput", "PUT /sources/{id}": "SourceInput",
+    "POST /destinations": "DestinationInput", "PUT /destinations/{id}": "DestinationInput",
+    "POST /broadcasts": "BroadcastInput", "PUT /broadcasts/{id}": "BroadcastInput",
+    "POST /schedules": "ScheduleInput", "PUT /schedules/{id}": "ScheduleInput",
+    "POST /notification-channels": "ChannelInput", "PUT /notification-channels/{id}": "ChannelInput",
+    "POST /overlay-templates": "TemplateInput", "PUT /overlay-templates/{id}": "TemplateInput",
+}
+
+CONFLICTS = {"POST /broadcasts/{id}/start", "POST /broadcasts/{id}/restart", "DELETE /broadcasts/{id}",
+             "DELETE /media-folders/{id}", "DELETE /sources/{id}", "DELETE /destinations/{id}"}
+
+COMPONENTS = {
+    "securitySchemes": {
+        "session": {"type": "apiKey", "in": "cookie", "name": "streamly_session",
+                    "description": "Session cookie from POST /auth/login."},
+        "metricsToken": {"type": "http", "scheme": "bearer", "description": "STREAMLY_METRICS_TOKEN"},
+    },
+    "parameters": {
+        "Csrf": {"name": "X-CSRF-TOKEN", "in": "header", "required": True, "schema": {"type": "string"},
+                 "description": "Required on POST/PUT/DELETE. A stale token yields 419: fetch a new one and retry once."},
+    },
+    "schemas": {
+        "Error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "object", "required": ["code", "message"], "properties": {
+            "code": {"type": "string", "enum": ["validation_failed", "unauthenticated", "forbidden", "not_found", "conflict", "rate_limited", "internal_error", "unavailable"]},
+            "message": {"type": "string", "description": "Written for the person using the app."},
+            "fields": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}, "description": "Per-field messages (validation_failed)."},
+            "request_id": {"type": "string"}}}}},
+        "Data": {"type": "object", "required": ["data"], "properties": {"data": {}}},
+        "LoginInput": {"type": "object", "required": ["email", "password"], "properties": {
+            "email": {"type": "string", "format": "email", "maxLength": 254}, "password": {"type": "string", "maxLength": 1024}}},
+        "SourceInput": {"type": "object", "required": ["name", "type"], "properties": {
+            "name": {"type": "string"},
+            "type": {"type": "string", "enum": ["hls", "rtmp", "srt", "file", "playlist"]},
+            "url": {"type": "string", "description": "hls/rtmp/srt. Checked against the egress policy (no private addresses unless allowed)."},
+            "file_path": {"type": "string", "description": "file: absolute path on the server"},
+            "asset_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "description": "playlist: videos in play order"},
+            "options": {"type": "object", "properties": {"timeout_seconds": {"type": "integer"}, "reconnect": {"type": "boolean"}, "loop": {"type": "boolean"}}}}},
+        "DestinationInput": {"type": "object", "required": ["name", "platform", "rtmp_url"], "properties": {
+            "name": {"type": "string"},
+            "platform": {"type": "string", "description": "See GET /destination-platforms"},
+            "rtmp_url": {"type": "string", "description": "rtmp:// or rtmps://"},
+            "stream_key": {"type": ["string", "null"], "writeOnly": True,
+                           "description": "Encrypted at rest and never returned. Omit or null to keep the current key; empty string clears it."},
+            "encoding_profile_id": {"type": ["string", "null"], "format": "uuid"},
+            "enabled": {"type": "boolean"}}},
+        "RecoveryPolicy": {"type": "object", "properties": {
+            "enabled": {"type": "boolean"}, "max_attempts": {"type": "integer", "description": "0 = unlimited"},
+            "initial_backoff_secs": {"type": "integer"}, "max_backoff_secs": {"type": "integer"},
+            "reset_after_secs": {"type": "integer"}, "use_fallback_source": {"type": "boolean"}}},
+        "BroadcastInput": {"type": "object", "required": ["name", "primary_source_id", "destination_ids"], "properties": {
+            "name": {"type": "string"}, "description": {"type": "string"},
+            "encoding_profile_id": {"type": "string", "format": "uuid"},
+            "primary_source_id": {"type": "string", "format": "uuid"},
+            "fallback_source_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}},
+            "destination_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}},
+            "destination_profiles": {"type": "object", "additionalProperties": {"type": "string", "format": "uuid"},
+                                     "description": "Per-destination encoding profile override"},
+            "output_strategy": {"type": "string", "enum": ["auto", "tee", "fanout"]},
+            "recovery_policy": {"$ref": "#/components/schemas/RecoveryPolicy"},
+            "overlay_template_id": {"type": ["string", "null"], "format": "uuid"},
+            "server_id": {"type": ["string", "null"], "format": "uuid", "description": "null = the control plane's own server"}}},
+        "ScheduleInput": {"type": "object", "required": ["broadcast_id", "kind", "timezone", "starts_at"], "properties": {
+            "broadcast_id": {"type": "string", "format": "uuid"},
+            "kind": {"type": "string", "enum": ["once", "recurring"]},
+            "timezone": {"type": "string", "description": "IANA name, e.g. Africa/Cairo"},
+            "starts_at": {"type": "string", "description": "Local wall time in timezone, e.g. 2026-12-09T20:00"},
+            "rrule": {"type": "string", "description": "recurring: RFC 5545 rule without DTSTART, e.g. FREQ=WEEKLY;BYDAY=MO,WE"},
+            "duration_seconds": {"type": ["integer", "null"], "description": "Stop after this long; null = run until stopped"},
+            "enabled": {"type": "boolean"}}},
+        "ChannelInput": {"type": "object", "required": ["type", "name"], "properties": {
+            "type": {"type": "string", "enum": ["email", "telegram", "webhook"]},
+            "name": {"type": "string"},
+            "config": {"type": "object", "description": "Type-specific; secrets are encrypted. Omit on update to keep."},
+            "enabled": {"type": "boolean"},
+            "events": {"type": "array", "items": {"type": "string"}},
+            "throttle_seconds": {"type": "integer"}}},
+        "TemplateInput": {"type": "object", "required": ["name", "scene"], "properties": {
+            "name": {"type": "string"}, "description": {"type": "string"},
+            "scene": {"type": "object", "description": "Scene document: canvas size and elements (text, image, svg, shape, clock, ticker), validated server-side."}}},
+    },
+    "responses": {
+        "Ok": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Data"}}}},
+        "Error": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+    },
+}
+
+ROUTE_RE = re.compile(r'r(?:\.Middleware\((?P<mw>[^)]*\)?)\))?\.(?P<verb>Get|Post|Put|Delete)\("(?P<path>[^"]+)"')
+PERM_RE = re.compile(r'can\("([^"]+)"\)')
+
+
+def parse_routes():
+    text = open(ROUTES).read()
+    start = text.index('router.Prefix("api/v1")')
+    end = text.index("\n// Agents")
+    out = []
+    for line in text[start:end].splitlines():
+        m = ROUTE_RE.search(line.strip())
+        if not m:
+            continue
+        perm = PERM_RE.search(m.group("mw") or "")
+        out.append((m.group("verb").upper(), "/" + m.group("path"), perm.group(1) if perm else None))
+    return out
+
+
+def operation(verb, path, perm):
+    key = f"{verb} {path}"
+    public = key in ("GET /auth/csrf", "POST /auth/login")
+    op = {"summary": SUMMARIES.get(key, key), "tags": [path.strip("/").split("/")[0].split("-")[0]]}
+    params = [{"name": p, "in": "path", "required": True, "schema": {"type": "string"}} for p in re.findall(r"{(\w+)}", path)]
+    if verb != "GET":
+        params.append({"$ref": "#/components/parameters/Csrf"})
+    if params:
+        op["parameters"] = params
+    if key in BODIES:
+        op["requestBody"] = {"required": True, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/" + BODIES[key]}}}}
+    if perm:
+        op["x-permission"] = perm
+        op["description"] = f"Requires the `{perm}` permission."
+    if public:
+        op["security"] = []
+    responses = {"200": {"$ref": "#/components/responses/Ok"}}
+    if not public:
+        responses["401"] = {"$ref": "#/components/responses/Error"}
+    if perm:
+        responses["403"] = {"$ref": "#/components/responses/Error"}
+    if "{" in path:
+        responses["404"] = {"$ref": "#/components/responses/Error"}
+    if key in BODIES:
+        responses["422"] = {"$ref": "#/components/responses/Error"}
+    if key in CONFLICTS:
+        responses["409"] = {"$ref": "#/components/responses/Error"}
+    if verb != "GET":
+        responses["419"] = {"description": "CSRF token missing or stale"}
+    responses["429"] = {"$ref": "#/components/responses/Error"}
+    responses["503"] = {"description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"}
+    op["responses"] = responses
+    return op
+
+
+def main():
+    paths = {}
+    for verb, path, perm in parse_routes():
+        paths.setdefault(path, {})[verb.lower()] = operation(verb, path, perm)
+    missing = [f"{v} {p}" for v, p, _ in parse_routes() if f"{v} {p}" not in SUMMARIES]
+    if missing:
+        print("routes without a summary:", ", ".join(missing), file=sys.stderr)
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "Streamly API", "version": "1.0.0", "description": (
+            "Same-origin JSON API used by the Streamly web app. Generated from routes/web.go by "
+            "tools/openapi/generate.py.\n\n"
+            "Authentication is the session cookie from `POST /auth/login`. Mutations need the "
+            "`X-CSRF-TOKEN` header (from `GET /auth/csrf` or any GET response). Every response "
+            "body is `{\"data\": …}` or `{\"error\": {code, message, fields?, request_id}}`. "
+            "Timestamps are UTC. Rate limits: 600 requests/min per client IP "
+            "(`STREAMLY_API_RATE_PER_MINUTE`), login 5/min per IP and email and 20/min per IP.\n\n"
+            "Realtime updates: WebSocket `/ws` (session cookie). Send `{\"type\":\"subscribe\",\"topic\":\"overview\"}`; "
+            "topics are `overview`, `notifications`, `broadcast:<id>`, `broadcast:<id>:logs`, `media`.\n\n"
+            "Not under /api/v1: `GET /api/health/live`, `GET /api/health/ready`, `GET /metrics` "
+            "(Prometheus, bearer token) and the agent protocol under `/agent/v1`.")},
+        "servers": [{"url": "/api/v1"}],
+        "security": [{"session": []}],
+        "paths": paths,
+        "components": COMPONENTS,
+    }
+    # JSON is valid YAML 1.2; keeping it JSON avoids a YAML dependency.
+    with open(OUT, "w") as f:
+        f.write("# Generated by tools/openapi/generate.py from routes/web.go. Do not edit by hand.\n")
+        json.dump(spec, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    print(f"wrote {OUT}: {sum(len(v) for v in paths.values())} operations on {len(paths)} paths")
+
+
+if __name__ == "__main__":
+    main()

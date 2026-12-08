@@ -252,6 +252,10 @@ export function ImportExportSettings() {
 
 export function ServerSettings() {
   const { data } = useSettings()
+  const can = useCan('settings.manage')
+  if (data && !data.environment) {
+    return <p className="text-sm text-muted-foreground">{can ? 'Server settings are unavailable.' : 'Only users who can change settings see the server configuration.'}</p>
+  }
   const env = data?.environment ?? {}
   const rows: [string, string, unknown][] = [
     ['FFmpeg', 'STREAMLY_FFMPEG_PATH', env.ffmpeg_path], ['FFprobe', 'STREAMLY_FFPROBE_PATH', env.ffprobe_path],

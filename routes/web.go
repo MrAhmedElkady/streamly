@@ -35,7 +35,11 @@ func Api() {
 	agents := v1.NewAgentController()
 
 	router := routeFacade()
-	router.Get("/api/health", system.Health)
+	metrics := v1.NewMetricsController()
+	router.Get("/api/health", system.Health) // kept for existing monitors; same as ready
+	router.Get("/api/health/live", metrics.Live)
+	router.Get("/api/health/ready", metrics.Ready)
+	router.Get("/metrics", metrics.Metrics)
 
 	can := middleware.Can
 
@@ -44,6 +48,7 @@ func Api() {
 			middleware.RequestID(),
 			middleware.SecurityHeaders(),
 			middleware.Deadline(60*time.Second),
+			middleware.RequireDependencies(),
 			frameworkmiddleware.Throttle("api"),
 			sessionmiddleware.StartSession(),
 			frameworkmiddleware.VerifyCsrfToken(),
@@ -151,15 +156,15 @@ func Api() {
 func Agents() {
 	agents := v1.NewAgentController()
 	r := routeFacade()
-	r.Middleware(middleware.RequestID(), frameworkmiddleware.Throttle("login")).Post("/agent/v1/enroll", agents.Enroll)
+	r.Middleware(middleware.RequestID(), middleware.RequireDependencies(), frameworkmiddleware.Throttle("login")).Post("/agent/v1/enroll", agents.Enroll)
 	r.Middleware(middleware.RequestID()).Get("/agent/v1/connect", agents.Connect)
-	r.Middleware(middleware.RequestID(), frameworkmiddleware.Throttle("api")).Get("/agent/v1/files", agents.File)
+	r.Middleware(middleware.RequestID(), middleware.RequireDependencies(), frameworkmiddleware.Throttle("api")).Get("/agent/v1/files", agents.File)
 }
 
 // Realtime is the WebSocket endpoint: session-authenticated, no deadline.
 func Realtime() {
 	ws := v1.NewRealtimeController()
 	routeFacade().
-		Middleware(middleware.RequestID(), sessionmiddleware.StartSession(), middleware.Authenticate()).
+		Middleware(middleware.RequestID(), middleware.RequireDependencies(), sessionmiddleware.StartSession(), middleware.Authenticate()).
 		Get("/ws", ws.Connect)
 }

@@ -45,7 +45,7 @@ func (s *AuditService) Record(ctx http.Context, e AuditEntry) {
 		CreatedAt:   now,
 	}
 	if ctx != nil {
-		entry.IP = optional(ctx.Request().Ip())
+		entry.IP = optional(api.ClientIP(ctx))
 		entry.UserAgent = optional(ctx.Request().Header("User-Agent"))
 		if id, ok := ctx.Value(api.RequestIDKey).(string); ok {
 			entry.RequestID = optional(id)

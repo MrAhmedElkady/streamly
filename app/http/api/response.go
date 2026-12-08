@@ -16,6 +16,7 @@ const (
 	CodeConflict     = "conflict"
 	CodeRateLimited  = "rate_limited"
 	CodeInternal     = "internal_error"
+	CodeUnavailable  = "unavailable"
 )
 
 type Error struct {

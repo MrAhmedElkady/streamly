@@ -9,22 +9,34 @@ RUN pnpm install --frozen-lockfile
 COPY resources/frontend/ ./
 RUN pnpm build
 
-FROM golang:1.26-alpine AS backend
+FROM golang:1.26.11-alpine AS backend
 ENV CGO_ENABLED=0
 WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=frontend /build/resources/frontend/dist ./resources/frontend/dist
-RUN go build -trimpath -ldflags "-s -w" -o /streamly .
+RUN go build -trimpath -ldflags "-s -w" -o /streamly . \
+    && go build -trimpath -ldflags "-s -w" -o /streamly-agent ./cmd/streamly-agent
 
-FROM alpine:3.22
-RUN apk add --no-cache ffmpeg ca-certificates tzdata \
-    && adduser -D -H -u 10001 streamly
+# Debian, not Alpine: Alpine's FFmpeg is built without librsvg, which renders
+# SVG overlay elements. Debian 13's FFmpeg 7.1 has librsvg, libx264,
+# libfreetype, libharfbuzz and libfribidi (Arabic shaping in drawtext).
+FROM debian:13-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-dejavu-core ca-certificates tzdata \
+    && rm -rf /var/lib/apt/lists/* \
+    && fc-cache -f \
+    && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin streamly
 WORKDIR /app
 COPY --from=backend /streamly /app/streamly
+COPY --from=backend /streamly-agent /app/streamly-agent
 RUN mkdir -p /app/storage && chown streamly /app/storage
 USER streamly
-ENV APP_ENV=production APP_HOST=0.0.0.0 APP_PORT=3000
+ENV APP_ENV=production APP_HOST=0.0.0.0 APP_PORT=3000 XDG_CACHE_HOME=/tmp
 EXPOSE 3000
+# Readiness without curl in the image: the binary itself is the client.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["/app/streamly", "healthcheck"]
+VOLUME ["/app/storage"]
 ENTRYPOINT ["/app/streamly"]

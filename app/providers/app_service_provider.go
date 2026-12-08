@@ -39,13 +39,13 @@ func (p *AppServiceProvider) rateLimiters() {
 	facades.RateLimiter().ForWithLimits("login", func(ctx http.Context) []http.Limit {
 		email := strings.ToLower(strings.TrimSpace(ctx.Request().Input("email")))
 		return []http.Limit{
-			limit.PerMinute(5).By(ctx.Request().Ip() + "|" + email).Response(tooMany),
-			limit.PerMinute(20).By(ctx.Request().Ip()).Response(tooMany),
+			limit.PerMinute(5).By(api.ClientIP(ctx) + "|" + email).Response(tooMany),
+			limit.PerMinute(20).By(api.ClientIP(ctx)).Response(tooMany),
 		}
 	})
 
 	facades.RateLimiter().For("api", func(ctx http.Context) http.Limit {
-		return limit.PerMinute(600).By(ctx.Request().Ip()).Response(tooMany)
+		return limit.PerMinute(facades.Config().GetInt("streamly.api_rate_per_minute", 600)).By(api.ClientIP(ctx)).Response(tooMany)
 	})
 }
 

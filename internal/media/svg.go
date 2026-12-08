@@ -74,8 +74,9 @@ func ValidateSVG(data []byte) error {
 				}
 			}
 		case xml.CharData:
-			if strings.Contains(strings.ToLower(string(t)), "@import") {
-				return fmt.Errorf("%w: CSS @import", ErrUnsafeSVG)
+			// <style> contents and text: the same CSS rules as attributes.
+			if err := checkCSS(strings.ToLower(string(t))); err != nil {
+				return err
 			}
 		}
 	}
@@ -94,12 +95,21 @@ func checkSVGAttr(a xml.Attr) error {
 	if name == "href" && !strings.HasPrefix(val, "#") {
 		return fmt.Errorf("%w: external reference", ErrUnsafeSVG)
 	}
-	if strings.Contains(val, "url(") {
-		for _, part := range strings.Split(val, "url(")[1:] {
-			ref := strings.Trim(strings.TrimSpace(part), `'"`)
-			if !strings.HasPrefix(ref, "#") {
-				return fmt.Errorf("%w: external url()", ErrUnsafeSVG)
-			}
+	return checkCSS(val)
+}
+
+// checkCSS rejects anything in a (lower-cased) value that could make the
+// renderer load a resource: url() other than a #fragment, @import,
+// expression(), and CSS backslash escapes, which can spell those keywords
+// without matching them literally (u\72l( is url().
+func checkCSS(val string) error {
+	if strings.Contains(val, `\`) && strings.ContainsAny(val, "({:") {
+		return fmt.Errorf("%w: CSS escape sequence", ErrUnsafeSVG)
+	}
+	for _, part := range strings.Split(val, "url(")[1:] {
+		ref := strings.Trim(strings.TrimSpace(part), `'"`)
+		if !strings.HasPrefix(ref, "#") {
+			return fmt.Errorf("%w: external url()", ErrUnsafeSVG)
 		}
 	}
 	if strings.Contains(val, "expression(") || strings.Contains(val, "@import") {

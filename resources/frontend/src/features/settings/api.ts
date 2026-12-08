@@ -8,7 +8,8 @@ export interface SettingsData {
     broadcast_defaults: { encoding_profile_id: string; output_strategy: 'auto' | 'tee' | 'fanout'; overlay_template_id: string; recovery: RecoveryPolicy }
     branding: { accent: string }
   }
-  environment: Record<string, unknown>
+  /** Present only for users with settings.manage. */
+  environment?: Record<string, unknown>
 }
 
 export function useSettings() {

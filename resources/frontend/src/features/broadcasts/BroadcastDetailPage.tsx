@@ -211,7 +211,7 @@ function EventItem({ e }: { e: BroadcastEvent }) {
 }
 
 const END_REASON: Record<string, string> = {
-  user_stop: 'Stopped', source_eof: 'Source ended', error: 'Error', schedule_end: 'Schedule ended', node_lost: 'Process lost', superseded: 'Replaced',
+  user_stop: 'Stopped', source_eof: 'Source ended', error: 'Error', schedule_end: 'Schedule ended', node_lost: 'Process lost', superseded: 'Replaced', shutdown: 'Streamly restarted',
 }
 
 function RunHistory({ broadcastId }: { broadcastId: string }) {

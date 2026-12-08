@@ -1,7 +1,6 @@
 package v1
 
 import (
-	"net"
 	"time"
 
 	"github.com/goravel/framework/contracts/http"
@@ -22,7 +21,7 @@ func (c *AgentController) Enroll(ctx http.Context) http.Response {
 	if res, ok := bind(ctx, &in); !ok {
 		return res
 	}
-	ip, _, _ := net.SplitHostPort(ctx.Request().Origin().RemoteAddr)
+	ip := api.ClientIP(ctx)
 	id, err := services.Nodes().Enroll(in, ip)
 	if err != nil {
 		return fail(ctx, err)
