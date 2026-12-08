@@ -29,3 +29,147 @@ export interface SystemInfo {
   env: string
   goravel_version: string
 }
+
+export type HealthStatus = 'unknown' | 'healthy' | 'degraded' | 'unreachable'
+export type SourceType = 'hls' | 'rtmp' | 'srt' | 'file'
+
+export interface MediaInfo {
+  format_name: string
+  duration_sec: number
+  bit_rate_kbps: number
+  live: boolean
+  video?: { codec: string; profile?: string; width: number; height: number; fps: number; pix_fmt?: string }
+  audio?: { codec: string; sample_rate: number; channels: number }
+  probed_at: string
+}
+
+export interface Source {
+  id: string
+  name: string
+  type: SourceType
+  url: string
+  file_path: string
+  options: { timeout_seconds?: number; reconnect: boolean; loop?: boolean }
+  probe: MediaInfo | null
+  health_status: HealthStatus
+  last_error: string | null
+  last_checked_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type DestinationPlatform = 'telegram' | 'youtube' | 'facebook' | 'twitch' | 'kick' | 'custom_rtmp'
+
+export interface Destination {
+  id: string
+  name: string
+  platform: DestinationPlatform
+  rtmp_url: string
+  has_stream_key: boolean
+  stream_key_hint: string | null
+  encoding_profile_id: string | null
+  enabled: boolean
+  health_status: HealthStatus
+  last_error: string | null
+  last_error_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface EncodingProfile {
+  id: string
+  name: string
+  is_system: boolean
+  video: { encoder: string; width?: number; height?: number; fps?: number; bitrate_kbps?: number; preset?: string }
+  audio: { encoder: string; bitrate_kbps?: number }
+}
+
+export type BroadcastStatus =
+  | 'draft' | 'scheduled' | 'starting' | 'live' | 'reconnecting' | 'stopping' | 'stopped' | 'failed'
+
+export interface Progress {
+  frame: number
+  fps: number
+  bitrate_kbps: number
+  total_size: number
+  out_time_ns: number
+  speed: number
+  dup_frames: number
+  drop_frames: number
+  end: boolean
+  at: string
+}
+
+export interface CurrentRun {
+  id: string
+  status: string
+  attempt: number
+  started_at: string
+  live_at: string | null
+  live?: { pid: number; progress: Progress }
+}
+
+export interface RecoveryPolicy {
+  enabled: boolean
+  max_attempts: number
+  initial_backoff_secs: number
+  max_backoff_secs: number
+  reset_after_secs: number
+  use_fallback_source: boolean
+}
+
+export interface Broadcast {
+  id: string
+  name: string
+  description: string
+  status: BroadcastStatus
+  encoding_profile_id: string
+  encoding_profile?: { id: string; name: string }
+  output_strategy: 'auto' | 'tee' | 'fanout'
+  recovery_policy: RecoveryPolicy
+  current_run: CurrentRun | null
+  sources: { role: 'primary' | 'fallback' | 'slate'; priority: number; source_id: string; source: Partial<Source> & { id: string; name: string; type: SourceType } }[]
+  destinations: { enabled: boolean; destination_id: string; destination: Partial<Destination> & { id: string; name: string; platform: DestinationPlatform } }[]
+  created_at: string
+  updated_at: string
+}
+
+export interface BroadcastRun {
+  id: string
+  broadcast_id: string
+  status: string
+  trigger: string
+  attempt: number
+  started_at: string
+  live_at: string | null
+  ended_at: string | null
+  end_reason: string | null
+  error: string | null
+  config_snapshot: Record<string, unknown>
+}
+
+export interface BroadcastEvent {
+  id: number
+  broadcast_id: string
+  run_id: string | null
+  type: string
+  from_status: string | null
+  to_status: string | null
+  data: Record<string, unknown>
+  created_at: string
+}
+
+export interface LogLine {
+  level: 'error' | 'warning' | 'info' | 'debug'
+  category: string
+  message: string
+  occurred_at?: string
+}
+
+export interface StatPoint {
+  bucket: string
+  fps: number
+  bitrate_kbps: number
+  speed: number
+  dropped_frames: number
+}

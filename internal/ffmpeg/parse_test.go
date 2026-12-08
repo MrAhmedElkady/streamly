@@ -58,6 +58,7 @@ func TestClassifierRedactsAndClassifies(t *testing.T) {
 		{"[info] Output #0, flv, to 'rtmp://a.example/app/live_abc123secret':", LevelInfo, CatOutput, "Output #0, flv, to 'rtmp://a.example/app/****':"},
 		{"[hls @ 0x1] [warning] Will reconnect at 1024 in 2 second(s)", LevelWarning, CatReconnect, "[hls] Will reconnect at 1024 in 2 second(s)"},
 		{"[info] Input #0, hls, from 'https://u:p4ss@cdn.example/x.m3u8?token=zzz':", LevelInfo, CatInput, "Input #0, hls, from 'https://****:****@cdn.example/x.m3u8?token=****':"},
+		{"[hls @ 0x3] [info] Opening 'http://cdn.example/seg1.ts' for reading", LevelDebug, CatInput, "[hls] Opening 'http://cdn.example/seg1.ts' for reading"},
 		{"[tcp @ 0x2] [info] Connection to tcp://1.2.3.4:1935 failed: Connection refused", LevelError, CatInput, "[tcp] Connection to tcp://1.2.3.4:1935 failed: Connection refused"},
 	}
 	for _, tc := range cases {

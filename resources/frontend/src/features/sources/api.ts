@@ -1,0 +1,53 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTopic } from '@/hooks/use-realtime'
+import { api } from '@/lib/api'
+import type { Source } from '@/types/api'
+import type { SourceFormValues } from './schemas'
+
+export const sourcesKey = ['sources'] as const
+
+export function useSources() {
+  const qc = useQueryClient()
+  // Probe results arrive asynchronously over the socket.
+  useTopic<Source>('sources', (e) => {
+    if (e.type !== 'source.probed') return
+    qc.setQueryData<Source[]>(sourcesKey, (list) => list?.map((s) => (s.id === e.data.id ? e.data : s)))
+    qc.setQueryData(['sources', e.data.id], e.data)
+  })
+  return useQuery({ queryKey: sourcesKey, queryFn: () => api.get<Source[]>('sources') })
+}
+
+function toPayload(v: SourceFormValues) {
+  return {
+    name: v.name,
+    type: v.type,
+    url: v.type === 'file' ? '' : v.url,
+    file_path: v.type === 'file' ? v.file_path : '',
+    options: { timeout_seconds: v.timeout_seconds, reconnect: v.reconnect, loop: v.loop },
+  }
+}
+
+export function useSaveSource(id?: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (v: SourceFormValues) =>
+      id ? api.put<Source>(`sources/${id}`, toPayload(v)) : api.post<Source>('sources', toPayload(v)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: sourcesKey }),
+  })
+}
+
+export function useDeleteSource() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.delete(`sources/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: sourcesKey }),
+  })
+}
+
+export function useProbeSource() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.post<Source>(`sources/${id}/probe`),
+    onSuccess: (src) => qc.setQueryData<Source[]>(sourcesKey, (list) => list?.map((s) => (s.id === src.id ? src : s))),
+  })
+}

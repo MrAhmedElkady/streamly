@@ -56,7 +56,24 @@ Exit: log in, navigate the full shell in both themes, `go test` + `pnpm test` gr
 
 ---
 
-## Phase 3 — Broadcast core (single node)
+## Phase 3 — Broadcast core (single node) ✅ (2026-12-08)
+
+Done, verified end to end against a local RTMP receiver (FFmpeg `-listen 1`) with a
+live HLS source: go live, key redaction, destination failure → automatic recovery,
+graceful restart → automatic recovery, crash → orphan killed → recovery, stop.
+Notes:
+- Spike results: [docs/spikes/2026-12-08-ffmpeg-6.1.5.md](spikes/2026-12-08-ffmpeg-6.1.5.md).
+  FFmpeg ignores `https_proxy`; HTTPS goes through `http_proxy` as CONNECT.
+- Multiple destinations use `tee` with `onfail=ignore` for now; the Go fan-out is Phase 4.
+- The global Goravel request timeout is disabled (its buffered writer breaks WebSocket
+  hijacking); API routes use `middleware.Deadline(60s)` instead.
+- API timestamps are UTC without an offset (`YYYY-MM-DD HH:MM:SS`, Goravel's carbon
+  format); the SPA parses them with `parseTime`. Switching models to RFC 3339 is open.
+- Probes run in a bounded in-process worker, not the queue; periodic health checks come
+  with the scheduler in Phase 6.
+- `docs/api/openapi.yaml` still only covers auth/system; the new endpoints need adding.
+- Dev: `STREAMLY_EGRESS_ALLOW=127.0.0.1` in `.env` lets local test servers through the SSRF guard.
+
 
 0. **Spike (1–2 days)**: confirm on this FFmpeg 6.1.5 build — HTTPS HLS through
    the egress proxy (CONNECT), `-progress pipe:3`, `drawtext textfile reload=1`,

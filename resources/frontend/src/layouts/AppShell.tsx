@@ -1,8 +1,10 @@
 import { Outlet } from 'react-router'
+import { useRefetchOnReconnect } from '@/hooks/use-realtime'
 import { Sidebar } from './Sidebar'
 import { TallyStrip, Topbar } from './Topbar'
 
 export function AppShell() {
+  useRefetchOnReconnect()
   return (
     <div className="flex h-dvh flex-col">
       <TallyStrip />

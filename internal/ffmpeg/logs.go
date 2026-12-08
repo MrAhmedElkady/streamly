@@ -100,6 +100,11 @@ func (c *Classifier) Classify(raw string) LogLine {
 	case strings.HasPrefix(lower, "[libx26"), strings.Contains(lower, "nvenc"), strings.HasPrefix(lower, "[aac]"):
 		cat = CatEncoder
 	}
+	// Per-segment chatter from HLS/HTTP inputs: useful in the file, noise in the live view.
+	if level == LevelInfo && ((strings.Contains(lower, "opening '") && strings.HasSuffix(lower, "for reading")) ||
+		strings.HasPrefix(lower, "[hls] skip (")) {
+		level = LevelDebug
+	}
 	// FFmpeg reports some fatal conditions at info level.
 	if level == LevelInfo && (strings.Contains(lower, "conversion failed") || strings.Contains(lower, "error opening") ||
 		strings.Contains(lower, "connection refused") || strings.Contains(lower, "i/o error")) {

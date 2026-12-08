@@ -6,9 +6,12 @@ import { useApplyPreferences } from '@/hooks/use-apply-preferences'
 import { AppShell } from '@/layouts/AppShell'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 import { OverviewPage } from '@/pages/OverviewPage'
-import {
-  AnalyticsPage, BroadcastsPage, DestinationsPage, MediaPage, SchedulesPage, ServersPage, SourcesPage, StudioPage,
-} from '@/pages/sections'
+import { RouteError } from '@/pages/RouteError'
+import { BroadcastDetailPage } from '@/features/broadcasts/BroadcastDetailPage'
+import { BroadcastsPage } from '@/features/broadcasts/BroadcastsPage'
+import { DestinationsPage } from '@/features/destinations/DestinationsPage'
+import { SourcesPage } from '@/features/sources/SourcesPage'
+import { AnalyticsPage, MediaPage, SchedulesPage, ServersPage, StudioPage } from '@/pages/sections'
 
 const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
@@ -18,8 +21,12 @@ const router = createBrowserRouter([
       {
         element: <AppShell />,
         children: [
+          {
+            errorElement: <RouteError />,
+            children: [
           { index: true, element: <OverviewPage /> },
           { path: 'broadcasts', element: <BroadcastsPage /> },
+          { path: 'broadcasts/:id', element: <BroadcastDetailPage /> },
           { path: 'studio', element: <StudioPage /> },
           { path: 'schedules', element: <SchedulesPage /> },
           { path: 'sources', element: <SourcesPage /> },
@@ -29,6 +36,8 @@ const router = createBrowserRouter([
           { path: 'analytics', element: <AnalyticsPage /> },
           { path: 'settings', element: <SettingsPage /> },
           { path: '*', element: <NotFoundPage /> },
+            ],
+          },
         ],
       },
     ],

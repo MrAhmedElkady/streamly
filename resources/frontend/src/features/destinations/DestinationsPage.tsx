@@ -1,0 +1,108 @@
+import { KeyRound, MoreHorizontal, Plus, Send } from 'lucide-react'
+import { useState } from 'react'
+import { toast } from 'sonner'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { EmptyState } from '@/components/EmptyState'
+import { Page, PageHeader } from '@/components/PageHeader'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Switch } from '@/components/ui/switch'
+import { useCan } from '@/features/auth/api'
+import { TableSkeleton } from '@/features/sources/SourcesPage'
+import type { Destination } from '@/types/api'
+import { platformLabel, useDeleteDestination, useDestinations, useSaveDestination } from './api'
+import { DestinationDialog } from './DestinationDialog'
+
+export function DestinationsPage() {
+  const { data, isPending, isError, refetch } = useDestinations()
+  const canManage = useCan('destinations.manage')
+  const [editing, setEditing] = useState<Destination | undefined>()
+  const [open, setOpen] = useState(false)
+  const openNew = () => { setEditing(undefined); setOpen(true) }
+
+  return (
+    <>
+      <PageHeader
+        title="Destinations"
+        description="Where broadcasts go: Telegram, YouTube, or any RTMP server. One broadcast can go to several."
+        actions={canManage && <Button onClick={openNew}><Plus /> Add destination</Button>}
+      />
+      <Page>
+        {isPending ? <TableSkeleton /> : isError ? (
+          <EmptyState icon={Send} title="Couldn't load destinations" description="The server didn't respond. Check that Streamly is running.">
+            <Button variant="outline" size="sm" onClick={() => refetch()}>Try again</Button>
+          </EmptyState>
+        ) : data.length === 0 ? (
+          <EmptyState icon={Send} title="No destinations yet" description="Add the server URL and stream key from Telegram, YouTube or your own RTMP server.">
+            {canManage && <Button size="sm" onClick={openNew}><Plus /> Add destination</Button>}
+          </EmptyState>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+            <table className="w-full min-w-[32rem] text-[0.8125rem]">
+              <thead>
+                <tr className="border-b border-border text-left text-xs text-muted-foreground">
+                  <th className="px-4 py-2.5 font-medium">Name</th>
+                  <th className="px-4 py-2.5 font-medium">Platform</th>
+                  <th className="hidden px-4 py-2.5 font-medium lg:table-cell">Server</th>
+                  <th className="px-4 py-2.5 font-medium">Stream key</th>
+                  <th className="px-4 py-2.5 font-medium">Enabled</th>
+                  <th className="w-12 px-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {data.map((d) => (
+                  <DestinationRow key={d.id} d={d} canManage={canManage} onEdit={() => { setEditing(d); setOpen(true) }} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Page>
+      <DestinationDialog open={open} onOpenChange={setOpen} destination={editing} />
+    </>
+  )
+}
+
+function DestinationRow({ d, canManage, onEdit }: { d: Destination; canManage: boolean; onEdit: () => void }) {
+  const save = useSaveDestination(d.id)
+  const del = useDeleteDestination()
+  return (
+    <tr className="h-[var(--row-h)] border-b border-border last:border-b-0 hover:bg-accent/40">
+      <td className="px-4 font-medium">{d.name}</td>
+      <td className="px-4 text-muted-foreground">{platformLabel(d.platform)}</td>
+      <td className="hidden max-w-72 truncate px-4 text-muted-foreground lg:table-cell">{d.rtmp_url}</td>
+      <td className="px-4">
+        {d.has_stream_key ? (
+          <span className="inline-flex items-center gap-1.5 tabular"><KeyRound className="size-3.5 text-muted-foreground" />{d.stream_key_hint}</span>
+        ) : <span className="text-muted-foreground">None</span>}
+      </td>
+      <td className="px-4">
+        <Switch
+          checked={d.enabled}
+          disabled={!canManage || save.isPending}
+          aria-label={`${d.enabled ? 'Disable' : 'Enable'} ${d.name}`}
+          onCheckedChange={(enabled) => save.mutate({ name: d.name, platform: d.platform, rtmp_url: d.rtmp_url, enabled },
+            { onError: (e) => toast.error(e.message) })}
+        />
+      </td>
+      <td className="px-2 text-right">
+        {canManage && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={`Actions for ${d.name}`}><MoreHorizontal /></Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={onEdit}>Edit</DropdownMenuItem>
+              <ConfirmDialog
+                trigger={<DropdownMenuItem onSelect={(e) => e.preventDefault()} className="text-status-fail">Delete</DropdownMenuItem>}
+                title={`Delete ${d.name}?`}
+                description="The stored stream key is deleted too. Broadcasts using this destination must be changed first."
+                confirmLabel="Delete destination"
+                destructive
+                onConfirm={() => del.mutate(d.id, { onSuccess: () => toast.success('Destination deleted'), onError: (e) => toast.error(e.message) })}
+              />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </td>
+    </tr>
+  )
+}

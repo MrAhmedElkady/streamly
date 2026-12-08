@@ -1,13 +1,6 @@
-import { BarChart3, CalendarClock, Clapperboard, FolderOpen, Radio, Send, Server, Waypoints } from 'lucide-react'
+import { BarChart3, CalendarClock, Clapperboard, FolderOpen, Server } from 'lucide-react'
 import { SectionPlaceholder } from './SectionPlaceholder'
 
-export const BroadcastsPage = () => (
-  <SectionPlaceholder
-    title="Broadcasts" icon={Radio} plannedFor="phase 3"
-    description="Create broadcasts, start and stop them, and follow their health live."
-    detail="Once the FFmpeg engine is in place you'll create broadcasts here, pick a source and destinations, and watch bitrate, FPS and logs while they run."
-  />
-)
 export const StudioPage = () => (
   <SectionPlaceholder
     title="Studio" icon={Clapperboard} plannedFor="phase 5"
@@ -20,20 +13,6 @@ export const SchedulesPage = () => (
     title="Schedules" icon={CalendarClock} plannedFor="phase 6"
     description="Start and stop broadcasts automatically, once or on a recurring calendar."
     detail="Scheduling builds on broadcasts. You'll get a calendar view, recurring rules and time zone–aware start times."
-  />
-)
-export const SourcesPage = () => (
-  <SectionPlaceholder
-    title="Sources" icon={Waypoints} plannedFor="phase 3"
-    description="HLS playlists, RTMP inputs and media files you can broadcast from."
-    detail="Sources will be checked with FFprobe when you add them, so you'll see resolution, frame rate and codecs before going live."
-  />
-)
-export const DestinationsPage = () => (
-  <SectionPlaceholder
-    title="Destinations" icon={Send} plannedFor="phase 4"
-    description="Where your broadcasts go: Telegram, YouTube or any RTMP server."
-    detail="Stream keys are stored encrypted and are never shown again after you save them. One broadcast can go to several destinations at once."
   />
 )
 export const MediaPage = () => (
