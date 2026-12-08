@@ -79,7 +79,8 @@ func (c *BroadcastController) resource(b *models.Broadcast, detailed bool) map[s
 		"id": b.ID, "name": b.Name, "description": b.Description, "status": b.Status,
 		"encoding_profile_id": b.EncodingProfileID, "output_strategy": b.OutputStrategy,
 		"recovery_policy": b.RecoveryPolicy, "created_at": b.CreatedAt, "updated_at": b.UpdatedAt,
-		"current_run": c.currentRun(b.ID),
+		"overlay_template_id": b.OverlayTemplateID,
+		"current_run":         c.currentRun(b.ID),
 	}
 	if b.EncodingProfile != nil {
 		res["encoding_profile"] = map[string]any{"id": b.EncodingProfile.ID, "name": b.EncodingProfile.Name}
@@ -291,4 +292,24 @@ func (c *BroadcastController) DownloadLog(ctx http.Context) http.Response {
 		return api.Fail(ctx, http.StatusNotFound, api.CodeNotFound, "No log file for this run on this server.")
 	}
 	return ctx.Response().Download(path, "streamly-run-"+filepath.Base(runID)+".log")
+}
+
+func (c *BroadcastController) LiveTexts(ctx http.Context) http.Response {
+	return api.List(ctx, c.svc.LiveTexts(ctx.Request().Route("id")), nil)
+}
+
+type liveTextRequest struct {
+	Key  string `json:"key"`
+	Text string `json:"text"`
+}
+
+func (c *BroadcastController) SetLiveText(ctx http.Context) http.Response {
+	var in liveTextRequest
+	if res, ok := bind(ctx, &in); !ok {
+		return res
+	}
+	if err := c.svc.SetLiveText(ctx.Request().Route("id"), in.Key, in.Text, userID(ctx)); err != nil {
+		return fail(ctx, err)
+	}
+	return api.Data(ctx, http.StatusOK, http.Json{"updated": true})
 }

@@ -21,6 +21,7 @@ var topicPermission = map[string]string{
 	"broadcast": "broadcasts.view",
 	"sources":   "sources.view",
 	"source":    "sources.view",
+	"media":     "media.view",
 }
 
 // Connect upgrades to a WebSocket. Authentication comes from the session

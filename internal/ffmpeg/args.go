@@ -71,9 +71,15 @@ type PipelineSpec struct {
 }
 
 type ExtraInput struct {
-	Path string
-	Loop bool // -loop 1 for still images
+	Path      string
+	Loop      bool // -loop 1 for still images
+	Framerate int  // input frame rate for looped images (0 = FFmpeg default)
 }
+
+// InputPlaceholder is how a filter graph refers to ExtraInputs[i]; BuildArgs
+// replaces it with the real input index (which depends on whether a silent
+// audio input is added).
+func InputPlaceholder(i int) string { return fmt.Sprintf("%%EXTRA%d%%", i) }
 
 var allowedOutputSchemes = map[string]bool{"rtmp": true, "rtmps": true, "srt": true}
 
@@ -116,12 +122,20 @@ func BuildArgs(spec PipelineSpec) ([]string, error) {
 		silentAudioIndex = 1
 		args = append(args, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100")
 	}
+	firstExtra := 1
+	if silentAudioIndex >= 0 {
+		firstExtra = 2
+	}
 	for _, ex := range spec.ExtraInputs {
-		if strings.ContainsAny(ex.Path, "\x00\n") || ex.Path == "" {
+		if !strings.HasPrefix(ex.Path, "/") || strings.ContainsAny(ex.Path, "\x00\n|") {
 			return nil, fmt.Errorf("%w: invalid extra input path", ErrInvalidSpec)
 		}
+		args = append(args, "-protocol_whitelist", "file")
 		if ex.Loop {
 			args = append(args, "-loop", "1")
+		}
+		if ex.Framerate > 0 {
+			args = append(args, "-framerate", strconv.Itoa(ex.Framerate))
 		}
 		args = append(args, "-i", ex.Path)
 	}
@@ -133,6 +147,12 @@ func BuildArgs(spec PipelineSpec) ([]string, error) {
 			return nil, fmt.Errorf("%w: overlays need video re-encoding, not copy", ErrInvalidSpec)
 		}
 		graph := spec.FilterComplex
+		for i := range spec.ExtraInputs {
+			graph = strings.ReplaceAll(graph, InputPlaceholder(i), strconv.Itoa(firstExtra+i))
+		}
+		if strings.Contains(graph, "%EXTRA") {
+			return nil, fmt.Errorf("%w: filter graph references a missing input", ErrInvalidSpec)
+		}
 		if sf := scaleFilter(v); sf != "" {
 			graph += ";[vout]" + sf + "[vfinal]"
 			args = append(args, "-filter_complex", graph, "-map", "[vfinal]")
@@ -351,4 +371,47 @@ func BuildPushArgs(url string, format OutputFormat, progressFD int) ([]string, e
 		args = append(args, "-flvflags", "no_duration_filesize")
 	}
 	return append(args, url), nil
+}
+
+// BuildSnapshotArgs renders one PNG frame: the input (or a test pattern when
+// input is nil) through an optional filter graph, at atSeconds.
+func BuildSnapshotArgs(input *InputSpec, width, height int, graph string, extra []ExtraInput, atSeconds float64, out string) ([]string, error) {
+	args := []string{"-hide_banner", "-nostdin", "-loglevel", "error", "-y"}
+	if input == nil {
+		args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("testsrc2=size=%dx%d:rate=25", width, height))
+	} else {
+		in := *input
+		in.ForceRealtime = false
+		in.Loop = false
+		ia, err := inputArgs(in)
+		if err != nil {
+			return nil, err
+		}
+		// drop -re: snapshots should be as fast as possible
+		for i := 0; i < len(ia); i++ {
+			if ia[i] == "-re" {
+				ia = append(ia[:i], ia[i+1:]...)
+				i--
+			}
+		}
+		args = append(args, ia...)
+	}
+	for _, ex := range extra {
+		if !strings.HasPrefix(ex.Path, "/") || strings.ContainsAny(ex.Path, "\x00\n|") {
+			return nil, fmt.Errorf("%w: invalid extra input path", ErrInvalidSpec)
+		}
+		args = append(args, "-protocol_whitelist", "file", "-loop", "1", "-framerate", "25", "-i", ex.Path)
+	}
+	if graph != "" {
+		for i := range extra {
+			graph = strings.ReplaceAll(graph, InputPlaceholder(i), strconv.Itoa(1+i))
+		}
+		args = append(args, "-filter_complex", graph, "-map", "[vout]")
+	} else {
+		args = append(args, "-map", "0:v:0", "-vf", fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2", width, height, width, height))
+	}
+	if atSeconds > 0 {
+		args = append(args, "-ss", strconv.FormatFloat(atSeconds, 'f', 3, 64))
+	}
+	return append(args, "-frames:v", "1", "-f", "image2", "-c:v", "png", out), nil
 }

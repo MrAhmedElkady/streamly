@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +20,7 @@ import (
 	"streamly/app/platform"
 	"streamly/internal/broadcast"
 	"streamly/internal/ffmpeg"
+	"streamly/internal/overlay"
 	"streamly/internal/process"
 )
 
@@ -32,6 +36,7 @@ type BroadcastInput struct {
 	DestinationProfiles map[string]string      `json:"destination_profiles"`
 	OutputStrategy      string                 `json:"output_strategy"`
 	RecoveryPolicy      *models.RecoveryPolicy `json:"recovery_policy"`
+	OverlayTemplateID   *string                `json:"overlay_template_id"`
 }
 
 // BroadcastService owns the broadcast lifecycle on this node. It is also the
@@ -49,6 +54,15 @@ type BroadcastService struct {
 	logBudget  map[string]*logBudget  // runID → persisted-log rate limit
 
 	shuttingDown atomic.Bool
+	overlays     map[string]*runOverlay // runID → compiled overlay (for live text)
+}
+
+// runOverlay is the compiled overlay of a running broadcast.
+type runOverlay struct {
+	broadcastID string
+	dir         string
+	live        map[string]string // key → text file
+	labels      map[string]string // key → label shown in the UI
 }
 
 type statBucket struct {
@@ -73,7 +87,7 @@ func Broadcasts() *BroadcastService {
 		s := &BroadcastService{
 			p: p, sources: Sources(), dests: Destinations(), audit: NewAuditService(),
 			recovery: map[string]*time.Timer{}, restarting: map[string]bool{},
-			stats: map[string]*statBucket{}, logBudget: map[string]*logBudget{},
+			stats: map[string]*statBucket{}, logBudget: map[string]*logBudget{}, overlays: map[string]*runOverlay{},
 		}
 		engine, err := broadcast.NewEngine(broadcast.Config{
 			FFmpegPath: p.FFmpegPath, LogDir: p.RunLogDir, StopGrace: p.StopGrace,
@@ -164,6 +178,13 @@ func (s *BroadcastService) validate(in *BroadcastInput) error {
 			return fieldError("destination_profiles", "Use at most 3 different output profiles per broadcast; each one is a separate encoder.")
 		}
 	}
+	if in.OverlayTemplateID != nil && *in.OverlayTemplateID != "" {
+		if ok, _ := facades.Orm().Query().Model(&models.OverlayTemplate{}).Where("id", *in.OverlayTemplateID).Exists(); !ok {
+			return fieldError("overlay_template_id", "That overlay doesn't exist.")
+		}
+	} else {
+		in.OverlayTemplateID = nil
+	}
 	if in.RecoveryPolicy != nil {
 		rp := in.RecoveryPolicy
 		if rp.MaxAttempts < 0 || rp.MaxAttempts > 1000 || rp.InitialBackoffSecs < 1 || rp.InitialBackoffSecs > 600 ||
@@ -185,6 +206,7 @@ func (s *BroadcastService) Create(in BroadcastInput, userID string) (*models.Bro
 	b := &models.Broadcast{
 		Model: models.Model{ID: models.NewID()}, Name: in.Name, Description: in.Description, Status: string(broadcast.Draft),
 		EncodingProfileID: in.EncodingProfileID, OutputStrategy: in.OutputStrategy, RecoveryPolicy: policy, CreatedBy: &userID,
+		OverlayTemplateID: in.OverlayTemplateID,
 	}
 	err := facades.Orm().Transaction(func(tx orm.Query) error {
 		if err := tx.Create(b); err != nil {
@@ -213,7 +235,7 @@ func (s *BroadcastService) Update(id string, in BroadcastInput) (*models.Broadca
 		}
 		update := map[string]any{
 			"name": in.Name, "description": in.Description, "encoding_profile_id": in.EncodingProfileID,
-			"output_strategy": in.OutputStrategy,
+			"output_strategy": in.OutputStrategy, "overlay_template_id": in.OverlayTemplateID,
 		}
 		if in.RecoveryPolicy != nil {
 			b.RecoveryPolicy = *in.RecoveryPolicy
@@ -294,7 +316,7 @@ func (s *BroadcastService) Duplicate(id, userID string) (*models.Broadcast, erro
 	}
 	in := BroadcastInput{
 		Name: truncate(b.Name+" (copy)", 120), Description: b.Description, EncodingProfileID: b.EncodingProfileID,
-		OutputStrategy: b.OutputStrategy, RecoveryPolicy: &b.RecoveryPolicy,
+		OutputStrategy: b.OutputStrategy, RecoveryPolicy: &b.RecoveryPolicy, OverlayTemplateID: b.OverlayTemplateID,
 	}
 	for _, bs := range b.Sources {
 		if bs.Role == "primary" {
@@ -515,6 +537,20 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 	}
 
 	spec := broadcast.RunSpec{RunID: runID, BroadcastID: b.ID, Secrets: secrets}
+
+	var compiled *overlay.Compiled
+	if b.OverlayTemplateID != nil {
+		fps := 30
+		if p := byID[order[0]]; p != nil && p.Video.FPS > 0 {
+			fps = p.Video.FPS
+		}
+		dir := filepath.Join(s.p.MediaRoot, "..", "overlay-runs", runID)
+		var err error
+		if compiled, err = Overlays().Compile(*b.OverlayTemplateID, dir, fps); err != nil {
+			return broadcast.RunSpec{}, err
+		}
+		s.rememberOverlay(runID, b.ID, dir, *b.OverlayTemplateID, compiled)
+	}
 	for _, pid := range order {
 		prof, ok := byID[pid]
 		if !ok {
@@ -522,6 +558,9 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 		}
 		targets := groups[pid]
 		g := broadcast.GroupSpec{Key: prof.Name, Pipeline: ffmpeg.PipelineSpec{Input: input, Profile: prof.Spec()}}
+		if compiled != nil {
+			g.Pipeline.FilterComplex, g.Pipeline.ExtraInputs = compiled.Graph, compiled.Inputs
+		}
 		fan := b.OutputStrategy == "fanout" || (b.OutputStrategy == "auto" && len(targets) > 1)
 		switch {
 		case fan:
@@ -546,8 +585,105 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 	if err != nil {
 		return broadcast.RunSpec{}, err
 	}
+	if compiled != nil && compiled.TZ != "" {
+		env = withEnv(env, "TZ", compiled.TZ)
+	}
 	spec.Env = env
 	return spec, nil
+}
+
+func (s *BroadcastService) rememberOverlay(runID, broadcastID, dir, templateID string, c *overlay.Compiled) {
+	labels := map[string]string{}
+	if t, err := Overlays().Find(templateID); err == nil {
+		names := map[string]string{}
+		for _, e := range t.Elements {
+			names[e.ID] = e.Name
+			if names[e.ID] == "" {
+				names[e.ID] = strings.ReplaceAll(e.Type, "_", " ")
+			}
+		}
+		for key := range c.LiveText {
+			id, part, _ := strings.Cut(key, ":")
+			labels[key] = names[id]
+			if part != "" {
+				labels[key] += " (" + part + ")"
+			}
+		}
+	}
+	s.mu.Lock()
+	s.overlays[runID] = &runOverlay{broadcastID: broadcastID, dir: dir, live: c.LiveText, labels: labels}
+	s.mu.Unlock()
+}
+
+func (s *BroadcastService) forgetOverlay(runID string) {
+	s.mu.Lock()
+	o := s.overlays[runID]
+	delete(s.overlays, runID)
+	s.mu.Unlock()
+	if o != nil {
+		_ = os.RemoveAll(o.dir)
+	}
+}
+
+// LiveTextEntry is an overlay text that can be changed while on air.
+type LiveTextEntry struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Text  string `json:"text"`
+}
+
+func (s *BroadcastService) activeOverlay(broadcastID string) *runOverlay {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for runID, o := range s.overlays {
+		if o.broadcastID == broadcastID && s.engine().IsTracked(runID) {
+			return o
+		}
+	}
+	return nil
+}
+
+// LiveTexts lists the editable overlay texts of the running broadcast.
+func (s *BroadcastService) LiveTexts(broadcastID string) []LiveTextEntry {
+	o := s.activeOverlay(broadcastID)
+	out := []LiveTextEntry{}
+	if o == nil {
+		return out
+	}
+	for key, path := range o.live {
+		text, _ := os.ReadFile(path)
+		out = append(out, LiveTextEntry{Key: key, Label: o.labels[key], Text: string(text)})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
+	return out
+}
+
+// SetLiveText replaces an overlay text on air. FFmpeg re-reads the file
+// every frame; the rename makes the change atomic (no half-written text).
+func (s *BroadcastService) SetLiveText(broadcastID, key, text, userID string) error {
+	o := s.activeOverlay(broadcastID)
+	if o == nil {
+		return &ConflictError{Message: "The broadcast isn't live with an overlay."}
+	}
+	path, ok := o.live[key]
+	if !ok {
+		return ErrNotFound
+	}
+	if len(text) > 2000 || strings.ContainsRune(text, 0) {
+		return fieldError("text", "Text must be under 2000 characters.")
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(text), 0o640); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	if userID != "" {
+		s.audit.Record(nil, AuditEntry{ActorID: userID, Action: "broadcast.overlay_text_changed", SubjectType: "broadcast",
+			SubjectID: broadcastID, Changes: map[string]any{"key": key}})
+	}
+	return nil
 }
 
 // RunOutput records a destination's state within a run and updates the
@@ -866,6 +1002,7 @@ func (s *BroadcastService) finishRun(runID, broadcastID string, outcome broadcas
 		return
 	}
 	s.closeOutputs(runID, outcome == broadcast.Failed, errMsg)
+	s.forgetOverlay(runID)
 	s.publishStatus(broadcastID, string(next), &models.BroadcastRun{Model: models.Model{ID: runID}, Status: runFinal})
 
 	if next == broadcast.Reconnecting {
