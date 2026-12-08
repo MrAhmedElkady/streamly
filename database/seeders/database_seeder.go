@@ -15,6 +15,7 @@ func (s *DatabaseSeeder) Signature() string {
 func (s *DatabaseSeeder) Run() error {
 	return facades.Seeder().Call([]seeder.Seeder{
 		&RolesAndPermissionsSeeder{},
+		&EncodingProfilesSeeder{},
 		&DevOwnerSeeder{},
 	})
 }

@@ -65,3 +65,12 @@ const (
 	UserKey        contextKey = "user"
 	PermissionsKey contextKey = "permissions"
 )
+
+// Paginated wraps a list with meta.
+func List(ctx http.Context, items any, meta map[string]any) http.Response {
+	body := http.Json{"data": items}
+	if meta != nil {
+		body["meta"] = meta
+	}
+	return ctx.Response().Json(http.StatusOK, body)
+}

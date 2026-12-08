@@ -1,0 +1,335 @@
+package ffmpeg
+
+import (
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type InputType string
+
+const (
+	InputHLS  InputType = "hls"
+	InputRTMP InputType = "rtmp"
+	InputSRT  InputType = "srt"
+	InputFile InputType = "file"
+)
+
+// InputSpec describes the source. URL must already be validated (scheme,
+// SSRF policy) by the caller; this package only checks it is well-formed.
+type InputSpec struct {
+	Type          InputType
+	URL           string // file path for InputFile
+	Loop          bool   // files only
+	StartOffset   time.Duration
+	Timeout       time.Duration // read/write timeout for network inputs
+	Reconnect     bool          // HTTP-level reconnects for HLS
+	HasAudio      bool          // from probe; when false a silent track is generated
+	HasVideo      bool
+	ForceRealtime bool // -re; default on for files
+}
+
+type OutputFormat string
+
+const (
+	FormatFLV    OutputFormat = "flv"
+	FormatMPEGTS OutputFormat = "mpegts"
+)
+
+type OutputSpec struct {
+	ID     string // destination id, used in tee/logging
+	URL    string // rtmp(s)://… or "pipe:1"
+	Format OutputFormat
+}
+
+type Strategy string
+
+const (
+	// StrategySingle writes one output.
+	StrategySingle Strategy = "single"
+	// StrategyTee encodes once and writes all outputs via the tee muxer with
+	// onfail=ignore, so one failing destination does not stop the others.
+	StrategyTee Strategy = "tee"
+)
+
+// PipelineSpec is everything needed to build one encoder process.
+type PipelineSpec struct {
+	Input    InputSpec
+	Profile  EncodingProfile
+	Outputs  []OutputSpec
+	Strategy Strategy
+	// FilterComplex, when set, must read [0:v] and write [vout]; it is built
+	// by internal/overlay from a validated scene, never from user strings.
+	FilterComplex string
+	// ExtraInputs are additional inputs (overlay images), appended after the
+	// main input and the optional silent-audio input.
+	ExtraInputs []ExtraInput
+	// ProgressFD is the file descriptor for -progress (3 when ExtraFiles[0]).
+	ProgressFD int
+}
+
+type ExtraInput struct {
+	Path string
+	Loop bool // -loop 1 for still images
+}
+
+var allowedOutputSchemes = map[string]bool{"rtmp": true, "rtmps": true, "srt": true}
+
+// BuildArgs returns the argument list for ffmpeg (without the binary name).
+func BuildArgs(spec PipelineSpec) ([]string, error) {
+	if err := spec.Profile.Validate(); err != nil {
+		return nil, err
+	}
+	if len(spec.Outputs) == 0 {
+		return nil, fmt.Errorf("%w: at least one output is required", ErrInvalidSpec)
+	}
+	if spec.Strategy == "" {
+		spec.Strategy = StrategySingle
+		if len(spec.Outputs) > 1 {
+			spec.Strategy = StrategyTee
+		}
+	}
+	if spec.Strategy == StrategySingle && len(spec.Outputs) != 1 {
+		return nil, fmt.Errorf("%w: single strategy takes exactly one output", ErrInvalidSpec)
+	}
+	for _, o := range spec.Outputs {
+		if err := validateOutput(o, spec.Strategy); err != nil {
+			return nil, err
+		}
+	}
+
+	args := []string{"-hide_banner", "-nostdin", "-loglevel", "level+info", "-nostats"}
+	if spec.ProgressFD > 0 {
+		args = append(args, "-progress", "pipe:"+strconv.Itoa(spec.ProgressFD), "-stats_period", "1")
+	}
+
+	in, err := inputArgs(spec.Input)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, in...)
+
+	silentAudioIndex := -1
+	if !spec.Input.HasAudio && spec.Profile.Audio.Encoder != "copy" {
+		silentAudioIndex = 1
+		args = append(args, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100")
+	}
+	for _, ex := range spec.ExtraInputs {
+		if strings.ContainsAny(ex.Path, "\x00\n") || ex.Path == "" {
+			return nil, fmt.Errorf("%w: invalid extra input path", ErrInvalidSpec)
+		}
+		if ex.Loop {
+			args = append(args, "-loop", "1")
+		}
+		args = append(args, "-i", ex.Path)
+	}
+
+	// Video
+	v := spec.Profile.Video
+	if spec.FilterComplex != "" {
+		if v.Encoder == "copy" {
+			return nil, fmt.Errorf("%w: overlays need video re-encoding, not copy", ErrInvalidSpec)
+		}
+		graph := spec.FilterComplex
+		if sf := scaleFilter(v); sf != "" {
+			graph += ";[vout]" + sf + "[vfinal]"
+			args = append(args, "-filter_complex", graph, "-map", "[vfinal]")
+		} else {
+			args = append(args, "-filter_complex", graph, "-map", "[vout]")
+		}
+	} else {
+		args = append(args, "-map", "0:v:0?")
+		if sf := scaleFilter(v); sf != "" && v.Encoder != "copy" {
+			args = append(args, "-vf", sf)
+		}
+	}
+
+	// Audio
+	if silentAudioIndex >= 0 {
+		args = append(args, "-map", strconv.Itoa(silentAudioIndex)+":a:0")
+	} else {
+		args = append(args, "-map", "0:a:0?")
+	}
+
+	args = append(args, videoCodecArgs(v)...)
+	args = append(args, audioCodecArgs(spec.Profile.Audio)...)
+	if silentAudioIndex >= 0 {
+		args = append(args, "-shortest")
+	}
+
+	switch spec.Strategy {
+	case StrategySingle:
+		o := spec.Outputs[0]
+		args = append(args, "-f", string(o.Format))
+		if o.Format == FormatFLV {
+			args = append(args, "-flvflags", "no_duration_filesize")
+		}
+		args = append(args, o.URL)
+	case StrategyTee:
+		slaves := make([]string, 0, len(spec.Outputs))
+		for _, o := range spec.Outputs {
+			opts := "f=" + string(o.Format) + ":onfail=ignore"
+			if o.Format == FormatFLV {
+				opts += ":flvflags=no_duration_filesize"
+			}
+			slaves = append(slaves, "["+opts+"]"+o.URL)
+		}
+		args = append(args, "-f", "tee", strings.Join(slaves, "|"))
+	default:
+		return nil, fmt.Errorf("%w: unknown strategy %q", ErrInvalidSpec, spec.Strategy)
+	}
+	return args, nil
+}
+
+func inputArgs(in InputSpec) ([]string, error) {
+	timeout := in.Timeout
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	rw := strconv.FormatInt(timeout.Microseconds(), 10)
+	var args []string
+
+	switch in.Type {
+	case InputHLS:
+		u, err := url.Parse(in.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, fmt.Errorf("%w: HLS input must be an http(s) URL", ErrInvalidSpec)
+		}
+		args = append(args, "-protocol_whitelist", "http,https,tcp,tls,crypto,hls,httpproxy,data")
+		if in.Reconnect {
+			args = append(args, "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "5")
+		}
+		args = append(args, "-rw_timeout", rw, "-live_start_index", "-3")
+	case InputRTMP:
+		u, err := url.Parse(in.URL)
+		if err != nil || (u.Scheme != "rtmp" && u.Scheme != "rtmps") || u.Host == "" {
+			return nil, fmt.Errorf("%w: RTMP input must be an rtmp(s) URL", ErrInvalidSpec)
+		}
+		args = append(args, "-protocol_whitelist", "rtmp,rtmps,tcp,tls", "-rw_timeout", rw)
+	case InputSRT:
+		u, err := url.Parse(in.URL)
+		if err != nil || u.Scheme != "srt" || u.Host == "" {
+			return nil, fmt.Errorf("%w: SRT input must be an srt URL", ErrInvalidSpec)
+		}
+		args = append(args, "-protocol_whitelist", "srt,udp", "-rw_timeout", rw)
+	case InputFile:
+		// Only absolute paths inside Streamly storage reach here; anything that
+		// FFmpeg could read as a protocol ("concat:", "pipe:") is rejected.
+		if !strings.HasPrefix(in.URL, "/") || strings.ContainsAny(in.URL, "\x00\n|") {
+			return nil, fmt.Errorf("%w: file input must be an absolute local path", ErrInvalidSpec)
+		}
+		args = append(args, "-protocol_whitelist", "file")
+		if in.Loop {
+			args = append(args, "-stream_loop", "-1")
+		}
+		if in.StartOffset > 0 {
+			args = append(args, "-ss", strconv.FormatFloat(in.StartOffset.Seconds(), 'f', 3, 64))
+		}
+		in.ForceRealtime = true
+	default:
+		return nil, fmt.Errorf("%w: unknown input type %q", ErrInvalidSpec, in.Type)
+	}
+	if in.ForceRealtime {
+		args = append(args, "-re")
+	}
+	args = append(args, "-i", in.URL)
+	return args, nil
+}
+
+func scaleFilter(v VideoProfile) string {
+	var parts []string
+	if v.Width > 0 && v.Height > 0 {
+		w, h := strconv.Itoa(v.Width), strconv.Itoa(v.Height)
+		// Fit inside the target, keep aspect ratio, letterbox the rest.
+		parts = append(parts,
+			"scale="+w+":"+h+":force_original_aspect_ratio=decrease",
+			"pad="+w+":"+h+":(ow-iw)/2:(oh-ih)/2",
+			"setsar=1")
+	}
+	if v.FPS > 0 {
+		parts = append(parts, "fps="+strconv.Itoa(v.FPS))
+	}
+	return strings.Join(parts, ",")
+}
+
+func videoCodecArgs(v VideoProfile) []string {
+	if v.Encoder == "copy" {
+		return []string{"-c:v", "copy"}
+	}
+	args := []string{"-c:v", v.Encoder}
+	if v.Preset != "" {
+		args = append(args, "-preset", v.Preset)
+	}
+	if v.Profile != "" && strings.HasPrefix(v.Encoder, "libx264") || v.Profile != "" && strings.HasPrefix(v.Encoder, "h264_") {
+		args = append(args, "-profile:v", v.Profile)
+	}
+	if v.Tune != "" && strings.HasPrefix(v.Encoder, "libx26") {
+		args = append(args, "-tune", v.Tune)
+	}
+	if v.BitrateKbps > 0 {
+		args = append(args, "-b:v", strconv.Itoa(v.BitrateKbps)+"k")
+	}
+	if v.MaxrateKbps > 0 {
+		args = append(args, "-maxrate", strconv.Itoa(v.MaxrateKbps)+"k")
+	}
+	if v.BufsizeKbps > 0 {
+		args = append(args, "-bufsize", strconv.Itoa(v.BufsizeKbps)+"k")
+	}
+	if v.GOPSeconds > 0 {
+		fps := v.FPS
+		if fps == 0 {
+			fps = 30
+		}
+		gop := strconv.Itoa(fps * v.GOPSeconds)
+		args = append(args, "-g", gop, "-keyint_min", gop)
+		if strings.HasPrefix(v.Encoder, "libx26") {
+			args = append(args, "-sc_threshold", "0")
+		}
+	}
+	pix := v.PixFmt
+	if pix == "" {
+		pix = "yuv420p"
+	}
+	args = append(args, "-pix_fmt", pix)
+	return args
+}
+
+func audioCodecArgs(a AudioProfile) []string {
+	if a.Encoder == "copy" {
+		return []string{"-c:a", "copy"}
+	}
+	args := []string{"-c:a", a.Encoder}
+	if a.BitrateKbps > 0 {
+		args = append(args, "-b:a", strconv.Itoa(a.BitrateKbps)+"k")
+	}
+	if a.SampleRate > 0 {
+		args = append(args, "-ar", strconv.Itoa(a.SampleRate))
+	}
+	if a.Channels > 0 {
+		args = append(args, "-ac", strconv.Itoa(a.Channels))
+	}
+	if a.Loudnorm {
+		args = append(args, "-af", "loudnorm=I=-16:TP=-1.5:LRA=11")
+	}
+	return args
+}
+
+func validateOutput(o OutputSpec, s Strategy) error {
+	if o.Format != FormatFLV && o.Format != FormatMPEGTS {
+		return fmt.Errorf("%w: unsupported output format %q", ErrInvalidSpec, o.Format)
+	}
+	if o.URL == "pipe:1" && s == StrategySingle {
+		return nil
+	}
+	u, err := url.Parse(o.URL)
+	if err != nil || !allowedOutputSchemes[u.Scheme] || u.Host == "" {
+		return fmt.Errorf("%w: output must be an rtmp://, rtmps:// or srt:// URL", ErrInvalidSpec)
+	}
+	// The tee muxer treats | [ ] as syntax; reject rather than escape.
+	if strings.ContainsAny(o.URL, "|[]\x00\n ") {
+		return fmt.Errorf("%w: output URL contains characters that are not allowed", ErrInvalidSpec)
+	}
+	return nil
+}

@@ -19,6 +19,11 @@ type AppServiceProvider struct{}
 
 func (p *AppServiceProvider) Register(app foundation.Application) {}
 
+// Runners start with the HTTP server only.
+func (p *AppServiceProvider) Runners(app foundation.Application) []foundation.Runner {
+	return []foundation.Runner{&EngineRunner{}}
+}
+
 func (p *AppServiceProvider) Boot(app foundation.Application) {
 	p.rateLimiters()
 	p.gate()

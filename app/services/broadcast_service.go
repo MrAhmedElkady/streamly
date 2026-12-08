@@ -1,0 +1,903 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/goravel/framework/contracts/database/orm"
+	"github.com/goravel/framework/support/carbon"
+
+	"streamly/app/facades"
+	"streamly/app/models"
+	"streamly/app/platform"
+	"streamly/internal/broadcast"
+	"streamly/internal/ffmpeg"
+	"streamly/internal/process"
+)
+
+// BroadcastInput is the create/update payload.
+type BroadcastInput struct {
+	Name              string                 `json:"name"`
+	Description       string                 `json:"description"`
+	EncodingProfileID string                 `json:"encoding_profile_id"`
+	PrimarySourceID   string                 `json:"primary_source_id"`
+	FallbackSourceIDs []string               `json:"fallback_source_ids"`
+	DestinationIDs    []string               `json:"destination_ids"`
+	OutputStrategy    string                 `json:"output_strategy"`
+	RecoveryPolicy    *models.RecoveryPolicy `json:"recovery_policy"`
+}
+
+// BroadcastService owns the broadcast lifecycle on this node. It is also the
+// engine's Hooks implementation, so every FFmpeg event lands here.
+type BroadcastService struct {
+	p       *platform.Platform
+	sources *SourceService
+	dests   *DestinationService
+	audit   *AuditService
+
+	mu         sync.Mutex
+	recovery   map[string]*time.Timer // broadcastID → pending recovery restart
+	restarting map[string]bool        // broadcastID → start again after the stop completes
+	stats      map[string]*statBucket // runID → current 10s bucket
+	logBudget  map[string]*logBudget  // runID → persisted-log rate limit
+
+	shuttingDown atomic.Bool
+}
+
+type statBucket struct {
+	bucket time.Time
+	last   ffmpeg.Progress
+}
+
+type logBudget struct {
+	second time.Time
+	count  int
+}
+
+var (
+	broadcastOnce     sync.Once
+	broadcastInstance *BroadcastService
+)
+
+// Broadcasts returns the singleton and makes sure the engine exists.
+func Broadcasts() *BroadcastService {
+	broadcastOnce.Do(func() {
+		p := platform.Get()
+		s := &BroadcastService{
+			p: p, sources: Sources(), dests: Destinations(), audit: NewAuditService(),
+			recovery: map[string]*time.Timer{}, restarting: map[string]bool{},
+			stats: map[string]*statBucket{}, logBudget: map[string]*logBudget{},
+		}
+		engine, err := broadcast.NewEngine(broadcast.Config{
+			FFmpegPath: p.FFmpegPath, LogDir: p.RunLogDir, StopGrace: p.StopGrace,
+		}, s)
+		if err != nil {
+			panic(fmt.Errorf("create engine: %w", err))
+		}
+		p.SetEngine(engine)
+		broadcastInstance = s
+	})
+	return broadcastInstance
+}
+
+func (s *BroadcastService) engine() *broadcast.Engine { return s.p.Engine() }
+
+// ---------------------------------------------------------------- CRUD
+
+func (s *BroadcastService) validate(in *BroadcastInput) error {
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" || len(in.Name) > 120 {
+		return fieldError("name", "Enter a name up to 120 characters.")
+	}
+	if len(in.Description) > 2000 {
+		return fieldError("description", "Keep the description under 2000 characters.")
+	}
+	if in.OutputStrategy == "" {
+		in.OutputStrategy = "auto"
+	}
+	if in.OutputStrategy != "auto" && in.OutputStrategy != "tee" && in.OutputStrategy != "fanout" {
+		return fieldError("output_strategy", "Choose auto, tee or fan-out.")
+	}
+	q := facades.Orm().Query()
+	if ok, _ := q.Model(&models.EncodingProfile{}).Where("id", in.EncodingProfileID).Exists(); !ok {
+		return fieldError("encoding_profile_id", "Choose an encoding profile.")
+	}
+	if in.PrimarySourceID == "" {
+		return fieldError("primary_source_id", "Choose a source.")
+	}
+	ids := append([]string{in.PrimarySourceID}, in.FallbackSourceIDs...)
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			return fieldError("fallback_source_ids", "A source can only be used once per broadcast.")
+		}
+		seen[id] = true
+		if ok, _ := facades.Orm().Query().Model(&models.Source{}).Where("id", id).Exists(); !ok {
+			return fieldError("primary_source_id", "One of the chosen sources doesn't exist.")
+		}
+	}
+	if len(in.FallbackSourceIDs) > 5 {
+		return fieldError("fallback_source_ids", "Use at most 5 fallback sources.")
+	}
+	if len(in.DestinationIDs) == 0 {
+		return fieldError("destination_ids", "Choose at least one destination.")
+	}
+	if len(in.DestinationIDs) > 20 {
+		return fieldError("destination_ids", "Use at most 20 destinations.")
+	}
+	seen = map[string]bool{}
+	for _, id := range in.DestinationIDs {
+		if seen[id] {
+			return fieldError("destination_ids", "A destination can only be used once per broadcast.")
+		}
+		seen[id] = true
+		if ok, _ := facades.Orm().Query().Model(&models.Destination{}).Where("id", id).Exists(); !ok {
+			return fieldError("destination_ids", "One of the chosen destinations doesn't exist.")
+		}
+	}
+	if in.RecoveryPolicy != nil {
+		rp := in.RecoveryPolicy
+		if rp.MaxAttempts < 0 || rp.MaxAttempts > 1000 || rp.InitialBackoffSecs < 1 || rp.InitialBackoffSecs > 600 ||
+			rp.MaxBackoffSecs < rp.InitialBackoffSecs || rp.MaxBackoffSecs > 3600 || rp.ResetAfterSecs < 0 || rp.ResetAfterSecs > 86400 {
+			return fieldError("recovery_policy", "Recovery settings are out of range.")
+		}
+	}
+	return nil
+}
+
+func (s *BroadcastService) Create(in BroadcastInput, userID string) (*models.Broadcast, error) {
+	if err := s.validate(&in); err != nil {
+		return nil, err
+	}
+	policy := models.DefaultRecoveryPolicy()
+	if in.RecoveryPolicy != nil {
+		policy = *in.RecoveryPolicy
+	}
+	b := &models.Broadcast{
+		Model: models.Model{ID: models.NewID()}, Name: in.Name, Description: in.Description, Status: string(broadcast.Draft),
+		EncodingProfileID: in.EncodingProfileID, OutputStrategy: in.OutputStrategy, RecoveryPolicy: policy, CreatedBy: &userID,
+	}
+	err := facades.Orm().Transaction(func(tx orm.Query) error {
+		if err := tx.Create(b); err != nil {
+			return err
+		}
+		return s.replaceLinks(tx, b.ID, in)
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.publishStatus(b.ID, b.Status, nil)
+	return s.Find(b.ID)
+}
+
+func (s *BroadcastService) Update(id string, in BroadcastInput) (*models.Broadcast, error) {
+	if err := s.validate(&in); err != nil {
+		return nil, err
+	}
+	err := facades.Orm().Transaction(func(tx orm.Query) error {
+		var b models.Broadcast
+		if err := tx.LockForUpdate().Where("id", id).First(&b); err != nil || b.ID == "" {
+			return ErrNotFound
+		}
+		if broadcast.Status(b.Status).IsActive() {
+			return &ConflictError{Message: "Stop the broadcast before changing its configuration."}
+		}
+		update := map[string]any{
+			"name": in.Name, "description": in.Description, "encoding_profile_id": in.EncodingProfileID,
+			"output_strategy": in.OutputStrategy,
+		}
+		if in.RecoveryPolicy != nil {
+			b.RecoveryPolicy = *in.RecoveryPolicy
+			if _, err := tx.Model(&b).Select("recovery_policy").Update(&b); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Model(&models.Broadcast{}).Where("id", id).Update(update); err != nil {
+			return err
+		}
+		return s.replaceLinks(tx, id, in)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.Find(id)
+}
+
+func (s *BroadcastService) replaceLinks(tx orm.Query, id string, in BroadcastInput) error {
+	if _, err := tx.Exec(`DELETE FROM broadcast_sources WHERE broadcast_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM broadcast_destinations WHERE broadcast_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO broadcast_sources (id, broadcast_id, source_id, role, priority) VALUES (?, ?, ?, 'primary', 0)`,
+		models.NewID(), id, in.PrimarySourceID); err != nil {
+		return err
+	}
+	for i, sid := range in.FallbackSourceIDs {
+		if _, err := tx.Exec(`INSERT INTO broadcast_sources (id, broadcast_id, source_id, role, priority) VALUES (?, ?, ?, 'fallback', ?)`,
+			models.NewID(), id, sid, i); err != nil {
+			return err
+		}
+	}
+	for i, did := range in.DestinationIDs {
+		if _, err := tx.Exec(`INSERT INTO broadcast_destinations (id, broadcast_id, destination_id, enabled, sort) VALUES (?, ?, ?, true, ?)`,
+			models.NewID(), id, did, i); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *BroadcastService) Find(id string) (*models.Broadcast, error) {
+	var b models.Broadcast
+	err := facades.Orm().Query().With("EncodingProfile").With("Sources.Source").With("Destinations.Destination").
+		Where("id", id).First(&b)
+	if err != nil || b.ID == "" {
+		return nil, ErrNotFound
+	}
+	return &b, nil
+}
+
+func (s *BroadcastService) Delete(id string, userID string) error {
+	return facades.Orm().Transaction(func(tx orm.Query) error {
+		var b models.Broadcast
+		if err := tx.LockForUpdate().Where("id", id).First(&b); err != nil || b.ID == "" {
+			return ErrNotFound
+		}
+		if broadcast.Status(b.Status).IsActive() {
+			return &ConflictError{Message: "Stop the broadcast before deleting it."}
+		}
+		s.cancelRecovery(id)
+		_, err := tx.Delete(&b)
+		return err
+	})
+}
+
+func (s *BroadcastService) Duplicate(id, userID string) (*models.Broadcast, error) {
+	b, err := s.Find(id)
+	if err != nil {
+		return nil, err
+	}
+	in := BroadcastInput{
+		Name: truncate(b.Name+" (copy)", 120), Description: b.Description, EncodingProfileID: b.EncodingProfileID,
+		OutputStrategy: b.OutputStrategy, RecoveryPolicy: &b.RecoveryPolicy,
+	}
+	for _, bs := range b.Sources {
+		if bs.Role == "primary" {
+			in.PrimarySourceID = bs.SourceID
+		} else if bs.Role == "fallback" {
+			in.FallbackSourceIDs = append(in.FallbackSourceIDs, bs.SourceID)
+		}
+	}
+	for _, bd := range b.Destinations {
+		in.DestinationIDs = append(in.DestinationIDs, bd.DestinationID)
+	}
+	return s.Create(in, userID)
+}
+
+// ---------------------------------------------------------------- lifecycle
+
+// Start creates a run and launches FFmpeg. trigger is manual|schedule|recovery|api.
+func (s *BroadcastService) Start(id, trigger, userID string) (*models.BroadcastRun, error) {
+	return s.start(id, trigger, userID, 1)
+}
+
+func (s *BroadcastService) start(id, trigger, userID string, attempt int) (*models.BroadcastRun, error) {
+	if trigger != "recovery" {
+		s.cancelRecovery(id)
+	}
+	if len(s.engine().Active()) >= s.p.MaxRuns {
+		return nil, &ConflictError{Message: fmt.Sprintf("This server is already running its limit of %d broadcasts.", s.p.MaxRuns)}
+	}
+
+	var (
+		b   *models.Broadcast
+		run *models.BroadcastRun
+		src *models.Source
+	)
+	err := facades.Orm().Transaction(func(tx orm.Query) error {
+		var locked models.Broadcast
+		if err := tx.LockForUpdate().Where("id", id).First(&locked); err != nil || locked.ID == "" {
+			return ErrNotFound
+		}
+		status := broadcast.Status(locked.Status)
+		allowed := status.CanStart() || (trigger == "recovery" && status == broadcast.Reconnecting)
+		if !allowed {
+			return &ConflictError{Message: fmt.Sprintf("The broadcast is %s and can't be started now.", status)}
+		}
+		full, err := s.Find(id)
+		if err != nil {
+			return err
+		}
+		b = full
+		src = s.pickSource(b, attempt)
+		if src == nil {
+			return &ConflictError{Message: "Add a source before starting this broadcast."}
+		}
+		enabled := 0
+		for _, d := range b.Destinations {
+			if d.Enabled && d.Destination != nil && d.Destination.Enabled {
+				enabled++
+			}
+		}
+		if enabled == 0 {
+			return &ConflictError{Message: "Enable at least one destination before starting."}
+		}
+
+		now := carbon.NewDateTime(carbon.Now())
+		serverID := s.p.LocalServerID()
+		run = &models.BroadcastRun{
+			Model: models.Model{ID: models.NewID()}, BroadcastID: id, Status: string(broadcast.Starting), Trigger: trigger,
+			TriggeredBy: optional(userID), Attempt: attempt, StartedAt: now, ConfigSnapshot: s.snapshot(b, src),
+			ProcessIdentity: map[string]any{},
+		}
+		if serverID != "" {
+			run.ServerID = &serverID
+		}
+		if err := tx.Create(run); err != nil {
+			if strings.Contains(err.Error(), "broadcast_runs_one_active") {
+				return &ConflictError{Message: "This broadcast is already running."}
+			}
+			return err
+		}
+		if _, err := tx.Model(&models.Broadcast{}).Where("id", id).Update("status", string(broadcast.Starting)); err != nil {
+			return err
+		}
+		return s.event(tx, id, &run.ID, "starting", string(status), string(broadcast.Starting),
+			map[string]any{"trigger": trigger, "attempt": attempt, "source": src.Name})
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.publishStatus(id, string(broadcast.Starting), run)
+
+	spec, err := s.buildSpec(b, src, run.ID)
+	if err == nil {
+		var identity process.Identity
+		identity, err = s.engine().Start(spec)
+		if err == nil {
+			_, _ = facades.Orm().Query().Exec(`UPDATE broadcast_runs SET process_identity = ?::jsonb, updated_at = now() WHERE id = ?`,
+				fmt.Sprintf(`{"pid":%d,"start_ticks":%d,"boot_id":%q,"run_id":%q}`, identity.PID, identity.StartTicks, identity.BootID, identity.RunID), run.ID)
+			if userID != "" {
+				s.audit.Record(nil, AuditEntry{ActorID: userID, Action: "broadcast.started", SubjectType: "broadcast", SubjectID: id,
+					Changes: map[string]any{"run_id": run.ID, "trigger": trigger}})
+			}
+			return run, nil
+		}
+	}
+	// Could not even launch: the run fails immediately and recovery decides what's next.
+	msg := userMessage(err)
+	s.finishRun(run.ID, id, broadcast.Failed, "error", msg, false, 0, attempt)
+	return nil, &ConflictError{Message: msg}
+}
+
+// pickSource returns the primary source, switching to fallbacks after two
+// failed attempts on each (when the policy allows it).
+func (s *BroadcastService) pickSource(b *models.Broadcast, attempt int) *models.Source {
+	var primary *models.Source
+	var fallbacks []*models.Source
+	for _, bs := range b.Sources {
+		if bs.Source == nil {
+			continue
+		}
+		switch bs.Role {
+		case "primary":
+			primary = bs.Source
+		case "fallback":
+			fallbacks = append(fallbacks, bs.Source)
+		}
+	}
+	all := append([]*models.Source{}, fallbacks...)
+	if primary != nil {
+		all = append([]*models.Source{primary}, fallbacks...)
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	if !b.RecoveryPolicy.UseFallbackSource || len(all) == 1 {
+		return all[0]
+	}
+	return all[((attempt-1)/2)%len(all)]
+}
+
+func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, runID string) (broadcast.RunSpec, error) {
+	input, err := s.sources.Input(src)
+	if err != nil {
+		return broadcast.RunSpec{}, err
+	}
+	secrets := []string{input.URL}
+	if input.Type == ffmpeg.InputRTMP || input.Type == ffmpeg.InputSRT {
+		if _, err := s.p.Policy.CheckURL(context.Background(), input.URL, "rtmp", "rtmps", "srt"); err != nil {
+			return broadcast.RunSpec{}, fmt.Errorf("source address not allowed: %w", err)
+		}
+	}
+	var outputs []ffmpeg.OutputSpec
+	for _, bd := range b.Destinations {
+		if !bd.Enabled || bd.Destination == nil || !bd.Destination.Enabled {
+			continue
+		}
+		u, key, err := s.dests.OutputURL(bd.Destination)
+		if err != nil {
+			return broadcast.RunSpec{}, fmt.Errorf("destination %q: %w", bd.Destination.Name, err)
+		}
+		if _, err := s.p.Policy.CheckURL(context.Background(), u, "rtmp", "rtmps", "srt"); err != nil {
+			return broadcast.RunSpec{}, fmt.Errorf("destination %q address not allowed: %w", bd.Destination.Name, err)
+		}
+		if key != "" {
+			secrets = append(secrets, key)
+		}
+		secrets = append(secrets, u)
+		format := ffmpeg.FormatFLV
+		if strings.HasPrefix(u, "srt://") {
+			format = ffmpeg.FormatMPEGTS
+		}
+		outputs = append(outputs, ffmpeg.OutputSpec{ID: bd.DestinationID, URL: u, Format: format})
+	}
+	env, err := s.p.FFmpegEnv()
+	if err != nil {
+		return broadcast.RunSpec{}, err
+	}
+	strategy := ffmpeg.StrategySingle
+	if len(outputs) > 1 {
+		// Phase 3: tee for multiple outputs; the Go fan-out arrives in Phase 4.
+		strategy = ffmpeg.StrategyTee
+	}
+	return broadcast.RunSpec{
+		RunID: runID, BroadcastID: b.ID, Env: env, Secrets: secrets,
+		Pipeline: ffmpeg.PipelineSpec{Input: input, Profile: b.EncodingProfile.Spec(), Outputs: outputs, Strategy: strategy},
+	}, nil
+}
+
+// Stop ends the active run (or cancels a pending recovery).
+func (s *BroadcastService) Stop(id, userID string) error {
+	if s.cancelRecovery(id) {
+		err := facades.Orm().Transaction(func(tx orm.Query) error {
+			var b models.Broadcast
+			if err := tx.LockForUpdate().Where("id", id).First(&b); err != nil || b.ID == "" {
+				return ErrNotFound
+			}
+			if _, err := tx.Model(&models.Broadcast{}).Where("id", id).Update("status", string(broadcast.Stopped)); err != nil {
+				return err
+			}
+			return s.event(tx, id, nil, "stopped", b.Status, string(broadcast.Stopped), map[string]any{"reason": "recovery cancelled"})
+		})
+		if err == nil {
+			s.publishStatus(id, string(broadcast.Stopped), nil)
+		}
+		return err
+	}
+
+	var run models.BroadcastRun
+	var from string
+	err := facades.Orm().Transaction(func(tx orm.Query) error {
+		var b models.Broadcast
+		if err := tx.LockForUpdate().Where("id", id).First(&b); err != nil || b.ID == "" {
+			return ErrNotFound
+		}
+		from = b.Status
+		if err := tx.Where("broadcast_id", id).Where("status IN ?", []string{"starting", "live", "reconnecting", "stopping"}).
+			First(&run); err != nil || run.ID == "" {
+			return &ConflictError{Message: "This broadcast isn't running."}
+		}
+		if run.Status == string(broadcast.Stopping) {
+			return nil
+		}
+		if _, err := tx.Model(&models.BroadcastRun{}).Where("id", run.ID).Update("status", string(broadcast.Stopping)); err != nil {
+			return err
+		}
+		if _, err := tx.Model(&models.Broadcast{}).Where("id", id).Update("status", string(broadcast.Stopping)); err != nil {
+			return err
+		}
+		return s.event(tx, id, &run.ID, "stopping", from, string(broadcast.Stopping), nil)
+	})
+	if err != nil {
+		return err
+	}
+	s.publishStatus(id, string(broadcast.Stopping), &run)
+	if userID != "" {
+		s.audit.Record(nil, AuditEntry{ActorID: userID, Action: "broadcast.stopped", SubjectType: "broadcast", SubjectID: id,
+			Changes: map[string]any{"run_id": run.ID}})
+	}
+	if err := s.engine().Stop(run.ID); errors.Is(err, broadcast.ErrRunNotFound) {
+		// No process on this node (e.g. lost in a restart): close the run directly.
+		s.finishRun(run.ID, id, broadcast.Stopped, "user_stop", "", false, 0, run.Attempt)
+	}
+	return nil
+}
+
+// Restart stops the broadcast and starts it again once FFmpeg has exited.
+func (s *BroadcastService) Restart(id, userID string) error {
+	s.mu.Lock()
+	s.restarting[id] = true
+	s.mu.Unlock()
+	if err := s.Stop(id, userID); err != nil {
+		s.mu.Lock()
+		delete(s.restarting, id)
+		s.mu.Unlock()
+		var ce *ConflictError
+		if errors.As(err, &ce) {
+			_, serr := s.Start(id, "manual", userID)
+			return serr
+		}
+		return err
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------- engine hooks
+
+func (s *BroadcastService) RunLive(runID, broadcastID string) {
+	var attempt int
+	err := facades.Orm().Transaction(func(tx orm.Query) error {
+		var b models.Broadcast
+		if err := tx.LockForUpdate().Where("id", broadcastID).First(&b); err != nil || b.ID == "" {
+			return ErrNotFound
+		}
+		var run models.BroadcastRun
+		if err := tx.Where("id", runID).First(&run); err != nil || run.ID == "" {
+			return ErrNotFound
+		}
+		if run.Status != string(broadcast.Starting) && run.Status != string(broadcast.Reconnecting) {
+			return nil
+		}
+		attempt = run.Attempt
+		now := carbon.NewDateTime(carbon.Now())
+		if _, err := tx.Model(&models.BroadcastRun{}).Where("id", runID).Update(map[string]any{"status": "live", "live_at": now}); err != nil {
+			return err
+		}
+		if _, err := tx.Model(&models.Broadcast{}).Where("id", broadcastID).Update("status", "live"); err != nil {
+			return err
+		}
+		typ := "live"
+		if attempt > 1 {
+			typ = "recovered"
+		}
+		return s.event(tx, broadcastID, &runID, typ, b.Status, "live", map[string]any{"attempt": attempt})
+	})
+	if err != nil {
+		s.p.Logger.Error("mark run live", "run_id", runID, "error", err)
+		return
+	}
+	s.publishStatus(broadcastID, "live", &models.BroadcastRun{Model: models.Model{ID: runID}, Status: "live", Attempt: attempt})
+}
+
+func (s *BroadcastService) RunProgress(runID, broadcastID string, p ffmpeg.Progress) {
+	s.p.Hub.Publish("broadcast:"+broadcastID, "run.progress", map[string]any{"run_id": runID, "progress": p}, true)
+	s.p.Hub.Publish("overview", "run.progress", map[string]any{"run_id": runID, "broadcast_id": broadcastID,
+		"bitrate_kbps": p.BitrateKbps, "fps": p.FPS, "speed": p.Speed}, true)
+
+	bucket := p.At.Truncate(10 * time.Second)
+	s.mu.Lock()
+	cur, ok := s.stats[runID]
+	var flush *statBucket
+	if !ok {
+		s.stats[runID] = &statBucket{bucket: bucket, last: p}
+	} else if bucket.After(cur.bucket) {
+		flush = &statBucket{bucket: cur.bucket, last: cur.last}
+		cur.bucket, cur.last = bucket, p
+	} else {
+		cur.last = p
+	}
+	s.mu.Unlock()
+	if flush != nil {
+		s.writeStat(runID, flush)
+	}
+}
+
+func (s *BroadcastService) writeStat(runID string, b *statBucket) {
+	_, err := facades.Orm().Query().Exec(`INSERT INTO broadcast_statistics (run_id, bucket, fps, bitrate_kbps, speed, frames, dropped_frames, dup_frames)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (run_id, bucket) DO NOTHING`,
+		runID, b.bucket, b.last.FPS, b.last.BitrateKbps, b.last.Speed, b.last.Frame, b.last.DropFrames, b.last.DupFrames)
+	if err != nil {
+		s.p.Logger.Warn("write statistics", "run_id", runID, "error", err)
+	}
+}
+
+func (s *BroadcastService) RunLogs(runID, broadcastID string, lines []ffmpeg.LogLine) {
+	s.p.Hub.Publish("broadcast:"+broadcastID+":logs", "run.logs", map[string]any{"run_id": runID, "lines": lines}, true)
+
+	// Persist warnings and errors, at most 20 per second per run.
+	now := time.Now().UTC()
+	s.mu.Lock()
+	budget, ok := s.logBudget[runID]
+	if !ok {
+		budget = &logBudget{}
+		s.logBudget[runID] = budget
+	}
+	s.mu.Unlock()
+	for _, l := range lines {
+		if l.Level != ffmpeg.LevelError && l.Level != ffmpeg.LevelWarning {
+			continue
+		}
+		s.mu.Lock()
+		if now.Truncate(time.Second) != budget.second {
+			budget.second, budget.count = now.Truncate(time.Second), 0
+		}
+		budget.count++
+		over := budget.count > 20
+		s.mu.Unlock()
+		if over {
+			continue
+		}
+		_, _ = facades.Orm().Query().Exec(`INSERT INTO broadcast_logs (run_id, level, category, message, occurred_at) VALUES (?, ?, ?, ?, ?)`,
+			runID, string(l.Level), string(l.Category), truncate(l.Message, 2000), now)
+	}
+}
+
+func (s *BroadcastService) RunExited(r broadcast.ExitReport) {
+	if s.shuttingDown.Load() {
+		// Streamly is shutting down: leave the run active so the next boot's
+		// reconciliation recovers it instead of recording a user stop.
+		return
+	}
+	s.mu.Lock()
+	if cur, ok := s.stats[r.RunID]; ok {
+		defer s.writeStat(r.RunID, &statBucket{bucket: cur.bucket, last: cur.last})
+		delete(s.stats, r.RunID)
+	}
+	delete(s.logBudget, r.RunID)
+	restart := s.restarting[r.BroadcastID]
+	delete(s.restarting, r.BroadcastID)
+	s.mu.Unlock()
+
+	var run models.BroadcastRun
+	_ = facades.Orm().Query().Where("id", r.RunID).First(&run)
+
+	switch {
+	case r.Requested:
+		s.finishRun(r.RunID, r.BroadcastID, broadcast.Stopped, "user_stop", "", r.WentLive, r.Uptime, run.Attempt)
+		if restart {
+			if _, err := s.Start(r.BroadcastID, "manual", ""); err != nil {
+				s.p.Logger.Warn("restart failed", "broadcast_id", r.BroadcastID, "error", err)
+			}
+		}
+	case r.SourceEOF:
+		s.finishRun(r.RunID, r.BroadcastID, broadcast.Stopped, "source_eof", "", r.WentLive, r.Uptime, run.Attempt)
+	default:
+		msg := r.LastError
+		if msg == "" {
+			msg = fmt.Sprintf("FFmpeg exited with code %d", r.ExitCode)
+			if r.Signal != "" {
+				msg = "FFmpeg was terminated (" + r.Signal + ")"
+			}
+		}
+		s.finishRun(r.RunID, r.BroadcastID, broadcast.Failed, "error", msg, r.WentLive, r.Uptime, run.Attempt)
+	}
+}
+
+// finishRun closes a run and decides the broadcast's next state, scheduling a
+// recovery restart when the policy allows it.
+func (s *BroadcastService) finishRun(runID, broadcastID string, outcome broadcast.Status, reason, errMsg string,
+	wentLive bool, uptime time.Duration, attempt int) {
+	var (
+		next     broadcast.Status
+		delay    time.Duration
+		nextTry  int
+		policy   models.RecoveryPolicy
+		runFinal = string(outcome)
+	)
+	err := facades.Orm().Transaction(func(tx orm.Query) error {
+		var b models.Broadcast
+		if err := tx.LockForUpdate().Where("id", broadcastID).First(&b); err != nil || b.ID == "" {
+			return ErrNotFound
+		}
+		policy = b.RecoveryPolicy
+		update := map[string]any{"status": runFinal, "ended_at": carbon.NewDateTime(carbon.Now()), "end_reason": reason}
+		if errMsg != "" {
+			update["error"] = truncate(errMsg, 2000)
+		}
+		if _, err := tx.Model(&models.BroadcastRun{}).Where("id", runID).Where("ended_at IS NULL").Update(update); err != nil {
+			return err
+		}
+
+		next = outcome
+		if outcome == broadcast.Failed && policy.Enabled {
+			nextTry = attempt + 1
+			if wentLive && policy.ResetAfterSecs > 0 && uptime >= time.Duration(policy.ResetAfterSecs)*time.Second {
+				nextTry = 2 // it ran long enough: start counting again
+			}
+			if policy.MaxAttempts == 0 || nextTry <= policy.MaxAttempts {
+				next = broadcast.Reconnecting
+				delay = broadcast.Backoff(nextTry-1, time.Duration(policy.InitialBackoffSecs)*time.Second,
+					time.Duration(policy.MaxBackoffSecs)*time.Second)
+			}
+		}
+		if _, err := tx.Model(&models.Broadcast{}).Where("id", broadcastID).Update("status", string(next)); err != nil {
+			return err
+		}
+		data := map[string]any{"reason": reason}
+		if errMsg != "" {
+			data["error"] = truncate(errMsg, 500)
+		}
+		typ := string(next)
+		if next == broadcast.Reconnecting {
+			data["retry_in_seconds"] = int(delay.Seconds())
+			data["attempt"] = nextTry
+		}
+		return s.event(tx, broadcastID, &runID, typ, b.Status, string(next), data)
+	})
+	if err != nil {
+		s.p.Logger.Error("finish run", "run_id", runID, "error", err)
+		return
+	}
+	s.publishStatus(broadcastID, string(next), &models.BroadcastRun{Model: models.Model{ID: runID}, Status: runFinal})
+
+	if next == broadcast.Reconnecting {
+		s.scheduleRecovery(broadcastID, nextTry, delay)
+	}
+}
+
+func (s *BroadcastService) scheduleRecovery(broadcastID string, attempt int, delay time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.recovery[broadcastID]; ok {
+		t.Stop()
+	}
+	s.recovery[broadcastID] = time.AfterFunc(delay, func() {
+		s.mu.Lock()
+		delete(s.recovery, broadcastID)
+		s.mu.Unlock()
+		if _, err := s.start(broadcastID, "recovery", "", attempt); err != nil {
+			s.p.Logger.Warn("recovery start failed", "broadcast_id", broadcastID, "attempt", attempt, "error", err)
+		}
+	})
+}
+
+// cancelRecovery stops a pending recovery timer; reports whether one existed.
+func (s *BroadcastService) cancelRecovery(broadcastID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.recovery[broadcastID]
+	if ok {
+		t.Stop()
+		delete(s.recovery, broadcastID)
+	}
+	return ok
+}
+
+// ---------------------------------------------------------------- reconciliation
+
+// Shutdown stops every FFmpeg process without closing their runs.
+func (s *BroadcastService) Shutdown(ctx context.Context) {
+	s.shuttingDown.Store(true)
+	s.mu.Lock()
+	for id, t := range s.recovery {
+		t.Stop()
+		delete(s.recovery, id)
+	}
+	s.mu.Unlock()
+	s.engine().StopAll(ctx)
+}
+
+// Reconcile aligns the database, the engine and the processes on this
+// machine. At boot (startup=true) every active run without a process here is
+// closed and recovered; afterwards only stale ones are.
+func (s *BroadcastService) Reconcile(startup bool) {
+	engine := s.engine()
+
+	// 1. Orphaned FFmpeg processes: ours (by env marker) but not tracked.
+	found, err := process.Scan()
+	if err == nil {
+		for runID, id := range found {
+			if engine.IsTracked(runID) {
+				continue
+			}
+			s.p.Logger.Warn("killing orphaned ffmpeg", "run_id", runID, "pid", id.PID)
+			if err := process.KillOrphan(id, s.p.StopGrace); err != nil {
+				s.p.Logger.Warn("orphan kill failed", "run_id", runID, "error", err)
+			}
+		}
+	}
+
+	// 2. Active runs in the database with no process here.
+	var runs []models.BroadcastRun
+	q := facades.Orm().Query().Where("status IN ?", []string{"starting", "live", "reconnecting", "stopping"})
+	if id := s.p.LocalServerID(); id != "" {
+		q = q.Where("(server_id = ? OR server_id IS NULL)", id)
+	}
+	if !startup {
+		q = q.Where("updated_at < ?", time.Now().Add(-30*time.Second))
+	}
+	if err := q.Find(&runs); err != nil {
+		s.p.Logger.Error("reconcile: list runs", "error", err)
+		return
+	}
+	for _, run := range runs {
+		if engine.IsTracked(run.ID) {
+			continue
+		}
+		if run.Status == string(broadcast.Stopping) {
+			s.finishRun(run.ID, run.BroadcastID, broadcast.Stopped, "user_stop", "", false, 0, run.Attempt)
+			continue
+		}
+		s.p.Logger.Warn("reconcile: run lost its process", "run_id", run.ID, "broadcast_id", run.BroadcastID)
+		s.finishRun(run.ID, run.BroadcastID, broadcast.Failed, "node_lost", "The FFmpeg process was lost (Streamly restarted or the process was killed).", false, 0, 0)
+	}
+
+	// 3. Broadcasts stuck in reconnecting with no timer (e.g. after a restart).
+	if startup {
+		var stuck []models.Broadcast
+		_ = facades.Orm().Query().Where("status", "reconnecting").Find(&stuck)
+		for _, b := range stuck {
+			s.mu.Lock()
+			_, pending := s.recovery[b.ID]
+			s.mu.Unlock()
+			if !pending {
+				s.scheduleRecovery(b.ID, 2, 2*time.Second)
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------- helpers
+
+func (s *BroadcastService) event(tx orm.Query, broadcastID string, runID *string, typ, from, to string, data map[string]any) error {
+	if data == nil {
+		data = map[string]any{}
+	}
+	e := &models.BroadcastEvent{BroadcastID: broadcastID, RunID: runID, Type: typ, FromStatus: optional(from), ToStatus: optional(to), Data: data}
+	if err := tx.Create(e); err != nil {
+		return err
+	}
+	s.p.Hub.Publish("broadcast:"+broadcastID, "broadcast.event", e, false)
+	s.p.Hub.Publish("overview", "broadcast.event", e, false)
+	return nil
+}
+
+func (s *BroadcastService) publishStatus(broadcastID, status string, run *models.BroadcastRun) {
+	data := map[string]any{"broadcast_id": broadcastID, "status": status}
+	if run != nil {
+		data["run"] = map[string]any{"id": run.ID, "status": run.Status, "attempt": run.Attempt}
+	}
+	s.p.Hub.Publish("broadcast:"+broadcastID, "broadcast.status", data, false)
+	s.p.Hub.Publish("overview", "broadcast.status", data, false)
+}
+
+// snapshot records the resolved configuration of a run, without secrets.
+func (s *BroadcastService) snapshot(b *models.Broadcast, src *models.Source) map[string]any {
+	dests := []map[string]any{}
+	for _, bd := range b.Destinations {
+		if bd.Destination != nil && bd.Enabled && bd.Destination.Enabled {
+			dests = append(dests, map[string]any{"id": bd.DestinationID, "name": bd.Destination.Name,
+				"platform": bd.Destination.Platform, "rtmp_url": bd.Destination.RTMPURL})
+		}
+	}
+	return map[string]any{
+		"source":       map[string]any{"id": src.ID, "name": src.Name, "type": src.Type, "url": deref(src.URL), "file_path": deref(src.FilePath)},
+		"destinations": dests,
+		"profile":      map[string]any{"id": b.EncodingProfileID, "name": b.EncodingProfile.Name, "video": b.EncodingProfile.Video, "audio": b.EncodingProfile.Audio},
+	}
+}
+
+func userMessage(err error) string {
+	if err == nil {
+		return "Unknown error"
+	}
+	var ve *ValidationError
+	if errors.As(err, &ve) {
+		for _, msgs := range ve.Fields {
+			if len(msgs) > 0 {
+				return msgs[0]
+			}
+		}
+	}
+	msg := err.Error()
+	if errors.Is(err, ffmpeg.ErrInvalidSpec) {
+		msg = strings.TrimPrefix(msg, ffmpeg.ErrInvalidSpec.Error()+": ")
+		return "Invalid configuration: " + msg
+	}
+	return capitalize(msg)
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}

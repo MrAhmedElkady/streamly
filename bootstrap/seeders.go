@@ -11,5 +11,6 @@ func Seeders() []seeder.Seeder {
 		&seeders.DatabaseSeeder{},
 		&seeders.RolesAndPermissionsSeeder{},
 		&seeders.DevOwnerSeeder{},
+		&seeders.EncodingProfilesSeeder{},
 	}
 }
