@@ -428,7 +428,7 @@ func (a *Agent) start(ctx context.Context, rs node.RunStart) (process.Identity, 
 	env := a.proxy.Env(os.Environ())
 	a.runs[spec.RunID] = mapping
 	a.mu.Unlock()
-	spec.Env = append(env, spec.Env...) // TZ from the control plane
+	spec.Env = append(env, spec.Env...) // TZ and no_proxy (RTMP(S) endpoints) from the control plane
 	return a.engine.Start(spec)
 }
 

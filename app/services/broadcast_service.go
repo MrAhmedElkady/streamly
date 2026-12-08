@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -561,6 +562,12 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 	}
 	groups := map[string][]target{}
 	var order []string
+	// RTMP(S)/SRT endpoints this run talks to, checked against the egress
+	// policy here; they bypass the HTTP egress proxy (see noProxyFor).
+	direct := []string{}
+	if input.Type == ffmpeg.InputRTMP || input.Type == ffmpeg.InputSRT {
+		direct = append(direct, input.URL)
+	}
 	for _, bd := range b.Destinations {
 		if !bd.Enabled || bd.Destination == nil || !bd.Destination.Enabled {
 			continue
@@ -576,6 +583,7 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 			secrets = append(secrets, key)
 		}
 		secrets = append(secrets, u)
+		direct = append(direct, u)
 		format := ffmpeg.FormatFLV
 		if strings.HasPrefix(u, "srt://") {
 			format = ffmpeg.FormatMPEGTS
@@ -666,6 +674,9 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 	env, err := s.p.FFmpegEnv()
 	if err != nil {
 		return broadcast.RunSpec{}, err
+	}
+	if hosts := noProxyFor(direct); hosts != "" {
+		env = withEnv(env, "no_proxy", hosts)
 	}
 	if compiled != nil {
 		if compiled.TZ != "" {
@@ -1421,4 +1432,35 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return s[:n]
+}
+
+// noProxyFor lists the hosts of RTMP(S)/SRT endpoints for FFmpeg's no_proxy.
+//
+// FFmpeg sends every TLS connection through http_proxy, RTMPS included. While
+// publishing, its RTMP client polls the connection with non-blocking reads,
+// which block through the proxy's CONNECT tunnel: the encoder froze after a
+// few frames and the server (Telegram) closed the connection after ~10 s of
+// silence ("End of file"). These addresses are already checked against the
+// egress policy before the run starts, like plain RTMP, which never used the
+// proxy; the proxy stays in place for HTTP(S) sources.
+func noProxyFor(urls []string) string {
+	seen := map[string]bool{}
+	var hosts []string
+	for _, raw := range urls {
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" {
+			continue
+		}
+		switch u.Scheme {
+		case "rtmp", "rtmps", "srt":
+		default:
+			continue
+		}
+		h := strings.ToLower(u.Hostname())
+		if !seen[h] {
+			seen[h] = true
+			hosts = append(hosts, h)
+		}
+	}
+	return strings.Join(hosts, ",")
 }

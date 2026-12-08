@@ -451,9 +451,10 @@ func (n *RemoteNode) Start(spec broadcast.RunSpec) (process.Identity, error) {
 		return process.Identity{}, err
 	}
 	// Only portable environment travels; the agent builds its own (proxy, PATH).
+	// no_proxy carries the RTMP(S) endpoints that must bypass that proxy.
 	var env []string
 	for _, kv := range spec.Env {
-		if strings.HasPrefix(kv, "TZ=") {
+		if strings.HasPrefix(kv, "TZ=") || strings.HasPrefix(kv, "no_proxy=") {
 			env = append(env, kv)
 		}
 	}
