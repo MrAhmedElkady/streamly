@@ -3,7 +3,7 @@ package config
 import (
 	"github.com/goravel/framework/contracts/route"
 	ginfacades "github.com/goravel/gin/facades"
-	"goravel/app/facades"
+	"streamly/app/facades"
 )
 
 func init() {

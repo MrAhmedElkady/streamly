@@ -1,0 +1,8 @@
+.git
+.env
+.env.*
+!.env.example
+tmp
+storage
+resources/frontend/node_modules
+resources/frontend/dist

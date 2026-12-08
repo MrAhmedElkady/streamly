@@ -2,10 +2,10 @@ root = "."
 tmp_dir = "tmp"
 
 [build]
-  bin = "./tmp/main.exe"
-  cmd = "go build -o ./tmp/main.exe ."
+  bin = "./tmp/streamly"
+  cmd = "go build -o ./tmp/streamly ."
   delay = 1000
-  exclude_dir = ["storage", "database", "tmp"]
+  exclude_dir = ["storage", "tmp", "docs", "resources/frontend/node_modules", "resources/frontend/src"]
   exclude_file = []
   exclude_regex = []
   exclude_unchanged = false

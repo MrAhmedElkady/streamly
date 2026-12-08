@@ -3,7 +3,7 @@ package config
 import (
 	"github.com/goravel/framework/contracts/database/driver"
 	postgresfacades "github.com/goravel/postgres/facades"
-	"goravel/app/facades"
+	"streamly/app/facades"
 )
 
 func init() {
@@ -71,6 +71,15 @@ func init() {
 		// the migrations on disk haven't actually been run in the database.
 		"migrations": map[string]any{
 			"table": "migrations",
+		},
+		// Redis connections
+		"redis": map[string]any{
+			"default": map[string]any{
+				"host":     config.Env("REDIS_HOST", ""),
+				"password": config.Env("REDIS_PASSWORD", ""),
+				"port":     config.Env("REDIS_PORT", 6379),
+				"database": config.Env("REDIS_DB", 0),
+			},
 		},
 	})
 }

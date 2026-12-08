@@ -1,0 +1,149 @@
+# Streamly — Phased Implementation Plan
+
+Status: Phase 1 proposal · 2026-12-08
+Each phase ends with something that runs, is tested, and is demoable. No phase
+ships mocked backend behaviour in the UI.
+
+---
+
+## Phase 1 — Research & architecture ✅ (this document set)
+
+- [x] Inspect installed Goravel version and capabilities (v1.18.1)
+- [x] Evaluate `goravel/inertia` → rejected in favour of SPA + REST + WS (see architecture §2)
+- [x] Architecture, schema, plan
+- [x] Review: SPA + REST + WS approved (2026-12-08)
+
+---
+
+## Phase 2 — Foundation ✅ (2026-12-08)
+
+Done as listed below, with these notes:
+- Module renamed to `streamly`; gRPC and the AI/OpenAI provider removed.
+- Session guard + CSRF + login throttling + RBAC (`authz` catalog → seeder → `Can()` middleware and `Gate.Before`) + audit log.
+- Dev Postgres/Redis run in Docker on 5433/6380 so they don't collide with local services.
+- Frontend types are hand-written in `src/types/api.ts` for now; generation from `docs/api/openapi.yaml` is wired in Phase 3, when the API grows.
+- `oxlint` crashes on this machine with "Illegal instruction" (prebuilt binary vs. CPU); lint is not yet enforced.
+- Main JS bundle is ~714 kB (221 kB gzip); route-level code splitting comes with the first heavy page (Studio/Analytics).
+
+
+Backend
+1. Rename module `goravel` → `streamly`; bump `go` directive to 1.26; set
+   `APP_NAME`, generate `APP_KEY`.
+2. Install `goravel/redis`; switch cache, session and queue to Redis.
+3. Remove unused providers/config (gRPC, AI/OpenAI, mail stays for notifications).
+4. Migrations: extensions (`citext`, `pg_trgm`), users, roles, permissions,
+   api_tokens, audit_logs, system_settings. Seeders for roles/permissions and a
+   first owner (`./artisan streamly:create-owner`, no hardcoded password).
+5. Auth: session guard, login/logout/me, CSRF endpoint, login throttling,
+   permission middleware + `Gate.Before` RBAC.
+6. API conventions: `/api/v1`, error envelope `{error: {code, message, fields}}`,
+   request-id middleware, structured JSON logging, cursor pagination helper.
+7. OpenAPI document skeleton + TS type generation script.
+8. `docker-compose.yml` for Postgres + Redis (dev), `.env.example` updated.
+
+Frontend
+9. `resources/frontend`: Vite, React, TS (strict), Tailwind, shadcn/ui init,
+   ESLint, Vitest; dev proxy to `:3000`.
+10. Design system: tokens (color, type scale, spacing, radius, shadow, status),
+    themes (dark / light / system), accent picker, density, customized
+    shadcn components (Button, Input, Table, Dialog, Sheet, Badge, StatusDot…).
+11. App shell: collapsible sidebar, top bar, command palette, responsive nav,
+    routes for all sections with empty states.
+12. Auth pages + session handling; API client with CSRF; WS client skeleton.
+13. Production build embedded and served by Goravel with SPA fallback.
+
+Exit: log in, navigate the full shell in both themes, `go test` + `pnpm test` green.
+
+---
+
+## Phase 3 — Broadcast core (single node)
+
+0. **Spike (1–2 days)**: confirm on this FFmpeg 6.1.5 build — HTTPS HLS through
+   the egress proxy (CONNECT), `-progress pipe:3`, `drawtext textfile reload=1`,
+   tee `onfail=ignore`, RTMPS output. Results recorded in `docs/spikes/`.
+1. `internal/ffmpeg`: capability detection (version, encoders, protocols, trial
+   encode), ffprobe wrapper (via Goravel Process facade with timeouts),
+   argument builder with escaping + tests, progress parser, stderr classifier
+   and redactor.
+2. `internal/security`: SSRF policy + egress proxy, SecretBox.
+3. Sources module: CRUD, validate, probe, health check job.
+4. `internal/process`: executor, supervisor, process identity, graceful stop,
+   reconciliation loop (startup + every 30s).
+5. `internal/broadcast`: state machine, run creation with transactional
+   locking + partial unique index, recovery policy.
+6. `internal/node`: `Node` interface + `LocalNode`.
+7. Broadcasts module: CRUD, duplicate, start/stop/restart; encoding profiles;
+   single RTMP destination.
+8. Realtime hub: `/ws`, topics, Redis bridge, throttling; broadcast detail page
+   with live status, metrics and log terminal (filter, search, pause, copy,
+   download).
+
+Exit: create a broadcast from an HLS URL or MP4, start it to a local RTMP
+server (e.g. `mediamtx` in docker-compose for testing), watch live metrics,
+kill FFmpeg by hand and see recovery, restart the app and see orphans
+reconciled. Integration tests run real FFmpeg against `lavfi` test sources.
+
+---
+
+## Phase 4 — Destinations
+
+1. Destinations library: platforms (Telegram, YouTube, custom RTMP/RTMPS),
+   encrypted write-only stream keys, test-connection action.
+2. Output planner: profile grouping, `tee` vs `fanout` strategies.
+3. Fan-out implementation with per-destination buffers, pushers and backoff.
+4. `broadcast_run_outputs` tracking, per-destination health in UI, error history.
+
+Exit: one broadcast live to 3 destinations; killing one destination does not
+affect the others.
+
+---
+
+## Phase 5 — Media library & Studio
+
+1. Media library: upload (chunked), MIME sniffing, SVG sanitize + rasterize,
+   thumbnails (queued job), folders, search, rename, delete (blocked when in use).
+2. Overlay scene JSON Schema (shared Go/TS), validator, compiler → filter graph,
+   golden-file tests for generated filter strings.
+3. Server-side rasterizer for lower thirds, shapes, frames, banners; bundled fonts.
+4. Studio UI: canvas, layers panel (order, visibility, lock), properties panel,
+   drag/resize/rotate, guides and safe area, timeline, undo/redo, templates.
+5. Preview: rendered snapshot from FFmpeg (single frame with overlay) next to the
+   canvas, to check fidelity.
+6. Live text updates (ticker/lower-third text) without restarting the stream.
+
+Exit: design an overlay in the Studio, attach it, go live; output matches preview.
+
+---
+
+## Phase 6 — Operations
+
+1. Overview dashboard (all metrics live).
+2. Nodes: enrollment, `streamly:agent` command, agent protocol, heartbeats,
+   `RemoteNode`, asset sync, placement.
+3. Scheduling: one-time + RRULE recurring, timezone-aware, auto start/stop,
+   calendar view, playlists as sources.
+4. Notifications: in-app + email, Telegram bot, webhooks; rules and throttling.
+5. Analytics: charts with date filters, CSV export.
+6. Settings module (all categories), config export/import (secrets excluded).
+
+---
+
+## Phase 7 — Production readiness
+
+1. FFmpeg shim for restart-safe streams; zero-downtime upgrades.
+2. Security review (authz matrix tests, SSRF tests, upload fuzzing), dependency audit.
+3. Load tests: N concurrent runs per node, WS fan-out with many clients.
+4. Failure drills: node loss, Redis loss, Postgres failover, disk full.
+5. Deployment: systemd units (with slice limits), Docker image, `hidepid=2`,
+   nftables egress rules, TLS; backup/restore of Postgres + media.
+6. Observability: Prometheus metrics endpoint, OpenTelemetry traces
+   (Goravel telemetry provider), runbooks.
+
+---
+
+## Decisions needed before Phase 2
+
+1. **Frontend architecture** — SPA + REST + WS (recommended) vs. `goravel/inertia`.
+2. **Remove unused scaffold parts** — gRPC and the OpenAI/AI provider (not needed for Streamly)?
+3. **Go module name** — rename `goravel` → `streamly`?
+4. **Version control** — this folder is not a git repository yet; initialize it before Phase 2?

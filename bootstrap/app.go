@@ -4,16 +4,17 @@ import (
 	contractsfoundation "github.com/goravel/framework/contracts/foundation"
 	"github.com/goravel/framework/foundation"
 
-	"goravel/config"
-	"goravel/routes"
+	"streamly/config"
+	"streamly/routes"
 )
 
 func Boot() contractsfoundation.Application {
 	return foundation.Setup().
 		WithMigrations(Migrations).
+		WithSeeders(Seeders).
+		WithCommands(Commands).
 		WithRouting(func() {
 			routes.Web()
-			routes.Grpc()
 		}).
 		WithProviders(Providers).
 		WithConfig(config.Boot).

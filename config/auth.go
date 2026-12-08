@@ -1,7 +1,7 @@
 package config
 
 import (
-	"goravel/app/facades"
+	"streamly/app/facades"
 )
 
 func init() {
@@ -29,7 +29,7 @@ func init() {
 		// Supported drivers: "jwt", "session"
 		"guards": map[string]any{
 			"user": map[string]any{
-				"driver":   "jwt",
+				"driver":   "session",
 				"provider": "user",
 			},
 		},

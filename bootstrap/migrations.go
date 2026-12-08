@@ -3,11 +3,13 @@ package bootstrap
 import (
 	"github.com/goravel/framework/contracts/database/schema"
 
-	"goravel/database/migrations"
+	"streamly/database/migrations"
 )
 
 func Migrations() []schema.Migration {
 	return []schema.Migration{
 		&migrations.M20210101000001CreateJobsTable{},
+		&migrations.M20261208000001CreateExtensions{},
+		&migrations.M20261208000002CreateIdentityTables{},
 	}
 }

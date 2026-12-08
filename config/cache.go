@@ -1,18 +1,15 @@
 package config
 
 import (
-	"goravel/app/facades"
+	"github.com/goravel/framework/contracts/cache"
+	redisfacades "github.com/goravel/redis/facades"
+	"streamly/app/facades"
 )
 
 func init() {
 	config := facades.Config()
 	config.Add("cache", map[string]any{
-		// Default Cache Store
-		//
-		// This option controls the default cache connection that gets used while
-		// using this caching library. This connection is used when another is
-		// not explicitly specified when executing a given caching function.
-		"default": "memory",
+		"default": "redis",
 
 		// Cache Stores
 		//
@@ -23,6 +20,13 @@ func init() {
 		"stores": map[string]any{
 			"memory": map[string]any{
 				"driver": "memory",
+			},
+			"redis": map[string]any{
+				"driver":     "custom",
+				"connection": "default",
+				"via": func() (cache.Driver, error) {
+					return redisfacades.Cache("redis") // The `redis` value is the key of `stores`
+				},
 			},
 		},
 

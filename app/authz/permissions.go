@@ -1,0 +1,78 @@
+// Package authz holds Streamly's permission catalog and default roles.
+// The catalog is the single source of truth: the seeder syncs it to the
+// database and the Gate checks abilities against it.
+package authz
+
+const (
+	RoleOwner    = "owner"
+	RoleAdmin    = "admin"
+	RoleOperator = "operator"
+	RoleViewer   = "viewer"
+)
+
+// Wildcard grants every permission. Only the owner role has it.
+const Wildcard = "*"
+
+type Permission struct {
+	Key         string
+	Description string
+}
+
+var Permissions = []Permission{
+	{"broadcasts.view", "View broadcasts, runs, logs and statistics"},
+	{"broadcasts.manage", "Create, edit, duplicate and delete broadcasts"},
+	{"broadcasts.control", "Start, stop, restart and pause broadcasts"},
+	{"sources.view", "View sources"},
+	{"sources.manage", "Create, edit and delete sources"},
+	{"destinations.view", "View destinations (never stream keys)"},
+	{"destinations.manage", "Create, edit and delete destinations and stream keys"},
+	{"media.view", "View the media library"},
+	{"media.manage", "Upload, rename, move and delete media"},
+	{"overlays.view", "View overlay templates"},
+	{"overlays.manage", "Edit overlay templates in the Studio"},
+	{"schedules.manage", "Create and edit schedules"},
+	{"servers.view", "View streaming servers"},
+	{"servers.manage", "Enroll, edit and remove streaming servers"},
+	{"analytics.view", "View analytics and export reports"},
+	{"settings.manage", "Change system settings"},
+	{"users.manage", "Manage users and roles"},
+	{"audit.view", "View the audit log"},
+	{"api_tokens.manage", "Manage own API tokens"},
+}
+
+type Role struct {
+	Name        string
+	Description string
+	Permissions []string
+}
+
+var Roles = []Role{
+	{RoleOwner, "Full access, including users and security settings", []string{Wildcard}},
+	{RoleAdmin, "Everything except managing users", []string{
+		"broadcasts.view", "broadcasts.manage", "broadcasts.control",
+		"sources.view", "sources.manage", "destinations.view", "destinations.manage",
+		"media.view", "media.manage", "overlays.view", "overlays.manage",
+		"schedules.manage", "servers.view", "servers.manage", "analytics.view",
+		"settings.manage", "audit.view", "api_tokens.manage",
+	}},
+	{RoleOperator, "Runs broadcasts and edits content, no infrastructure or settings", []string{
+		"broadcasts.view", "broadcasts.manage", "broadcasts.control",
+		"sources.view", "sources.manage", "destinations.view",
+		"media.view", "media.manage", "overlays.view", "overlays.manage",
+		"schedules.manage", "servers.view", "analytics.view", "api_tokens.manage",
+	}},
+	{RoleViewer, "Read-only access", []string{
+		"broadcasts.view", "sources.view", "destinations.view", "media.view",
+		"overlays.view", "servers.view", "analytics.view",
+	}},
+}
+
+// Allows reports whether a granted permission set includes ability.
+func Allows(granted []string, ability string) bool {
+	for _, p := range granted {
+		if p == Wildcard || p == ability {
+			return true
+		}
+	}
+	return false
+}

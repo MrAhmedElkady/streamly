@@ -1,7 +1,7 @@
 package main
 
 import (
-	"goravel/bootstrap"
+	"streamly/bootstrap"
 )
 
 func main() {

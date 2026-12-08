@@ -1,7 +1,7 @@
 package config
 
 import (
-	"goravel/app/facades"
+	"streamly/app/facades"
 )
 
 func init() {
@@ -42,7 +42,7 @@ func init() {
 			},
 			"otel": map[string]any{
 				"driver":          "otel",
-				"instrument_name": config.GetString("APP_NAME", "goravel/log"),
+				"instrument_name": config.GetString("APP_NAME", "streamly/log"),
 				"level":           config.Env("LOG_LEVEL", "debug"),
 			},
 		},

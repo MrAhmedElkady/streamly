@@ -1,22 +1,44 @@
 package routes
 
 import (
-	"github.com/goravel/framework/contracts/http"
-	"github.com/goravel/framework/support"
+	"github.com/goravel/framework/contracts/route"
+	frameworkmiddleware "github.com/goravel/framework/http/middleware"
+	sessionmiddleware "github.com/goravel/framework/session/middleware"
 
-	"goravel/app/http/controllers"
-	"goravel/app/facades"
+	v1 "streamly/app/http/controllers/api/v1"
+	"streamly/app/http/middleware"
 )
 
 func Web() {
-	facades.Route().Get("/", func(ctx http.Context) http.Response {
-		return ctx.Response().View().Make("welcome.tmpl", map[string]any{
-			"version": support.Version,
+	Api()
+	Spa()
+}
+
+// Api registers /api/v1. Every route runs with a session and CSRF protection
+// (safe methods pass through and receive the token in X-CSRF-TOKEN).
+func Api() {
+	auth := v1.NewAuthController()
+	system := v1.NewSystemController()
+
+	router := routeFacade()
+	router.Get("/api/health", system.Health)
+
+	router.Prefix("api/v1").
+		Middleware(
+			middleware.RequestID(),
+			middleware.SecurityHeaders(),
+			frameworkmiddleware.Throttle("api"),
+			sessionmiddleware.StartSession(),
+			frameworkmiddleware.VerifyCsrfToken(),
+		).
+		Group(func(r route.Router) {
+			r.Get("auth/csrf", auth.Csrf)
+			r.Middleware(frameworkmiddleware.Throttle("login")).Post("auth/login", auth.Login)
+
+			r.Middleware(middleware.Authenticate()).Group(func(r route.Router) {
+				r.Get("auth/me", auth.Me)
+				r.Post("auth/logout", auth.Logout)
+				r.Get("system/info", system.Info)
+			})
 		})
-	})
-
-	facades.Route().Static("public", "./public")
-
-	userController := controllers.NewUserController()
-	facades.Route().Get("/users", userController.Index)
 }

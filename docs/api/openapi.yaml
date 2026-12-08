@@ -1,0 +1,130 @@
+openapi: 3.1.0
+info:
+  title: Streamly API
+  version: 0.1.0
+  description: |
+    Same-origin JSON API for the Streamly SPA and API-token clients.
+
+    Browser clients authenticate with the session cookie and must send the
+    `X-CSRF-TOKEN` header on POST/PUT/PATCH/DELETE. Every GET response carries
+    the current token in that header; `GET /api/v1/auth/csrf` returns it too.
+    A stale token yields `419` — fetch a new one and retry once.
+servers:
+  - url: /api/v1
+paths:
+  /auth/csrf:
+    get:
+      summary: Get the CSRF token for this session
+      responses:
+        "200":
+          description: Token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object, properties: { csrf_token: { type: string } } }
+  /auth/login:
+    post:
+      summary: Sign in with email and password
+      description: Rate limited to 5/min per IP+email and 20/min per IP. Rotates the session and CSRF token.
+      parameters: [{ $ref: "#/components/parameters/Csrf" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+                password: { type: string, maxLength: 1024 }
+      responses:
+        "200": { $ref: "#/components/responses/Session" }
+        "401": { $ref: "#/components/responses/Error" }
+        "419": { description: CSRF token missing or stale }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /auth/me:
+    get:
+      summary: Current session
+      responses:
+        "200": { $ref: "#/components/responses/Session" }
+        "401": { $ref: "#/components/responses/Error" }
+  /auth/logout:
+    post:
+      summary: Sign out
+      parameters: [{ $ref: "#/components/parameters/Csrf" }]
+      responses:
+        "200": { description: Signed out; body carries the new CSRF token }
+        "401": { $ref: "#/components/responses/Error" }
+  /system/info:
+    get:
+      summary: Installation details
+      responses:
+        "200":
+          description: Info
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      name: { type: string }
+                      env: { type: string }
+                      goravel_version: { type: string }
+components:
+  parameters:
+    Csrf:
+      name: X-CSRF-TOKEN
+      in: header
+      required: true
+      schema: { type: string }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [validation_failed, unauthenticated, forbidden, not_found, conflict, rate_limited, internal_error]
+            message: { type: string }
+            fields:
+              type: object
+              additionalProperties: { type: array, items: { type: string } }
+            request_id: { type: string }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string, format: email }
+        timezone: { type: string }
+        preferences: { type: object }
+        last_login_at: { type: [string, "null"], format: date-time }
+  responses:
+    Error:
+      description: Error envelope
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Session:
+      description: Session payload
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  user: { $ref: "#/components/schemas/User" }
+                  roles: { type: array, items: { type: string } }
+                  permissions: { type: array, items: { type: string } }
+                  csrf_token: { type: string }

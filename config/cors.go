@@ -1,25 +1,32 @@
 package config
 
 import (
-	"goravel/app/facades"
+	"strings"
+
+	"github.com/spf13/cast"
+
+	"streamly/app/facades"
 )
 
 func init() {
 	config := facades.Config()
+
+	// The SPA is served from the same origin as the API, so browsers never need
+	// CORS. Extra origins are only for API-token clients and never get cookies.
+	var origins []string
+	for _, o := range strings.Split(cast.ToString(config.Env("CORS_ALLOWED_ORIGINS", "")), ",") {
+		if o = strings.TrimSpace(o); o != "" {
+			origins = append(origins, o)
+		}
+	}
+
 	config.Add("cors", map[string]any{
-		// Cross-Origin Resource Sharing (CORS) Configuration
-		//
-		// Here you may configure your settings for cross-origin resource sharing
-		// or "CORS". This determines what cross-origin operations may execute
-		// in web browsers. You are free to adjust these settings as needed.
-		//
-		// To learn more: https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
-		"paths":                []string{},
-		"allowed_methods":      []string{"*"},
-		"allowed_origins":      []string{"*"},
-		"allowed_headers":      []string{"*"},
-		"exposed_headers":      []string{},
-		"max_age":              0,
+		"paths":                []string{"api/*"},
+		"allowed_methods":      []string{"GET", "POST", "PUT", "PATCH", "DELETE"},
+		"allowed_origins":      origins,
+		"allowed_headers":      []string{"Authorization", "Content-Type", "Accept", "X-Request-Id"},
+		"exposed_headers":      []string{"X-Request-Id"},
+		"max_age":              600,
 		"supports_credentials": false,
 	})
 }

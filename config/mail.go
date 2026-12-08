@@ -1,7 +1,7 @@
 package config
 
 import (
-	"goravel/app/facades"
+	"streamly/app/facades"
 )
 
 func init() {

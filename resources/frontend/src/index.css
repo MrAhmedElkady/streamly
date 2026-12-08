@@ -1,0 +1,196 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/archivo/wdth.css";
+@import "@fontsource-variable/jetbrains-mono";
+
+/*
+ * Streamly design tokens.
+ *
+ * Surfaces are cool graphite, not tinted black. The accent (the user's brand
+ * color) is a single CSS variable set from preferences, so every primary
+ * action, focus ring and selection follows it. Status colors are muted and
+ * never used as the brand color.
+ *
+ * Theme:   <html class="dark|light">
+ * Accent:  <html data-accent="signal|teal|violet|amber|slate">
+ * Density: <html data-density="comfortable|compact">
+ */
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  /* Light theme — paper-grey, not white-on-white */
+  --background: #f3f4f5;
+  --surface: #ffffff;
+  --surface-raised: #fafafb;
+  --surface-sunken: #e9ebed;
+  --foreground: #16191c;
+  --muted-foreground: #5d6670;
+  --subtle-foreground: #838b94;
+  --border: #d9dde1;
+  --border-strong: #c3c9cf;
+  --input: #cfd4d9;
+
+  --accent-color: #3f63c9;
+  --accent-contrast: #ffffff;
+  --accent-soft: color-mix(in oklab, var(--accent-color) 12%, transparent);
+
+  --status-live: #2f8a5f;
+  --status-warn: #a8781c;
+  --status-fail: #b5484f;
+  --status-scheduled: #5865a8;
+  --status-idle: #7b838c;
+
+  --shadow-overlay: 0 12px 32px -12px rgb(16 20 24 / 0.22), 0 0 0 1px rgb(16 20 24 / 0.06);
+
+  /* Radius: controls are tighter than panels, panels tighter than overlays */
+  --radius-control: 5px;
+  --radius-panel: 8px;
+  --radius-overlay: 10px;
+
+  /* Density */
+  --control-h: 2.25rem;
+  --row-h: 2.75rem;
+  --gutter: 1.5rem;
+}
+
+.dark {
+  --background: #17191c;
+  --surface: #1e2125;
+  --surface-raised: #262a2f;
+  --surface-sunken: #131518;
+  --foreground: #e6e8ea;
+  --muted-foreground: #9aa1a9;
+  --subtle-foreground: #6f7780;
+  --border: #2d3238;
+  --border-strong: #3b4148;
+  --input: #363c43;
+
+  --accent-color: #7a9ef0;
+  --accent-contrast: #0f1520;
+
+  --status-live: #4fb286;
+  --status-warn: #d6a84a;
+  --status-fail: #d46a6a;
+  --status-scheduled: #8c9bd6;
+  --status-idle: #7c838c;
+
+  --shadow-overlay: 0 16px 40px -12px rgb(0 0 0 / 0.55), 0 0 0 1px rgb(255 255 255 / 0.04);
+}
+
+/* Accent presets (dark values first, light override after) */
+[data-accent="teal"] { --accent-color: #4aa39a; --accent-contrast: #ffffff; }
+.dark[data-accent="teal"] { --accent-color: #62bfb3; --accent-contrast: #0c1a18; }
+[data-accent="violet"] { --accent-color: #6d55c4; --accent-contrast: #ffffff; }
+.dark[data-accent="violet"] { --accent-color: #a593f0; --accent-contrast: #16112b; }
+[data-accent="amber"] { --accent-color: #a86a12; --accent-contrast: #ffffff; }
+.dark[data-accent="amber"] { --accent-color: #e0aa55; --accent-contrast: #1f1505; }
+[data-accent="slate"] { --accent-color: #4b5663; --accent-contrast: #ffffff; }
+.dark[data-accent="slate"] { --accent-color: #b8c0c9; --accent-contrast: #15181b; }
+
+[data-density="compact"] {
+  --control-h: 1.875rem;
+  --row-h: 2.25rem;
+  --gutter: 1rem;
+}
+
+@theme inline {
+  --font-sans: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  /* Type scale (1.2 minor third from 14px UI base) */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.375rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.2rem;
+  --text-lg--line-height: 1.6rem;
+  --text-xl: 1.44rem;
+  --text-xl--line-height: 1.85rem;
+  --text-2xl: 1.728rem;
+  --text-2xl--line-height: 2.1rem;
+  --text-3xl: 2.074rem;
+  --text-3xl--line-height: 2.4rem;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-sunken: var(--surface-sunken);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-border-strong: var(--border-strong);
+
+  /* shadcn semantic names mapped onto Streamly tokens */
+  --color-card: var(--surface);
+  --color-card-foreground: var(--foreground);
+  --color-popover: var(--surface-raised);
+  --color-popover-foreground: var(--foreground);
+  --color-primary: var(--accent-color);
+  --color-primary-foreground: var(--accent-contrast);
+  --color-secondary: var(--surface-raised);
+  --color-secondary-foreground: var(--foreground);
+  --color-muted: var(--surface-sunken);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: color-mix(in oklab, var(--foreground) 7%, transparent);
+  --color-accent-foreground: var(--foreground);
+  --color-destructive: var(--status-fail);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--accent-color);
+  --color-brand: var(--accent-color);
+  --color-brand-soft: var(--accent-soft);
+
+  --color-status-live: var(--status-live);
+  --color-status-warn: var(--status-warn);
+  --color-status-fail: var(--status-fail);
+  --color-status-scheduled: var(--status-scheduled);
+  --color-status-idle: var(--status-idle);
+
+  --radius-sm: var(--radius-control);
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-panel);
+  --radius-xl: var(--radius-overlay);
+
+  --shadow-overlay: var(--shadow-overlay);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    font-feature-settings: "ss01", "cv11";
+    -webkit-font-smoothing: antialiased;
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-background text-foreground font-sans text-sm;
+    font-variation-settings: "wdth" 100;
+  }
+  /* Headings use Archivo's semi-condensed width: the broadcast-graphics voice */
+  h1, h2, h3, .display {
+    font-variation-settings: "wdth" 82;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  ::selection {
+    background: var(--accent-soft);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
