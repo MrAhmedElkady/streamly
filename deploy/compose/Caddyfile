@@ -1,7 +1,7 @@
 # TLS termination in front of Streamly. Caddy obtains and renews the
-# certificate automatically; WebSockets (/ws, /agent/v1/connect) pass through.
+# certificate automatically for STREAMLY_DOMAIN (set in .env); WebSockets (/ws, /agent/v1/connect) pass through.
 # Set STREAMLY_TRUSTED_PROXIES to the compose network so Streamly reads X-Forwarded-For.
-streamly.example.com {
+{$STREAMLY_DOMAIN} {
 	encode zstd gzip
 
 	# Prometheus scrapes /metrics with a bearer token; keep it off the

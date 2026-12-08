@@ -21,14 +21,18 @@ in `deploy/`.
 ```bash
 cd deploy/compose
 cp streamly.env.example streamly.env      # fill in APP_KEY, APP_URL, DB_PASSWORD …
-echo "DB_PASSWORD=<same as in streamly.env>" > .env
-# edit Caddyfile: replace streamly.example.com with your domain
-docker compose up -d --build
+cp .env.example .env                      # DB_PASSWORD (same value), STREAMLY_DOMAIN
+# Uses the CI image from GHCR (docker login ghcr.io first). To build locally instead:
+#   docker build -t streamly:local ../.. && echo STREAMLY_IMAGE=streamly:local >> .env
+docker compose up -d
 docker compose exec streamly /app/streamly artisan migrate
 docker compose exec streamly /app/streamly artisan db:seed --force --seeder RolesAndPermissionsSeeder
 docker compose exec streamly /app/streamly artisan db:seed --force --seeder EncodingProfilesSeeder
 docker compose exec -it streamly /app/streamly artisan streamly:create-owner
 ```
+
+Once the server is set up, every push to `main` deploys automatically through
+`.github/workflows/deploy.yml`; the README lists the secrets it needs.
 
 The image runs as an unprivileged user (uid 10001). It has a `HEALTHCHECK`
 on `/api/health/ready` (`streamly healthcheck`), and gives runs 45 s to stop

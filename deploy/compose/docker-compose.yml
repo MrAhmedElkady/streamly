@@ -1,5 +1,9 @@
 # Single-host production stack: Streamly + PostgreSQL + Redis + Caddy (TLS).
+# The image comes from GHCR (pushed by .github/workflows/deploy.yml); to build
+# it yourself instead: docker build -t streamly:local ../.. and set
+# STREAMLY_IMAGE=streamly:local in .env.
 #   cp streamly.env.example streamly.env   # fill in the values
+#   cp .env.example .env                   # DB_PASSWORD, STREAMLY_DOMAIN
 #   docker compose up -d
 #   docker compose exec streamly /app/streamly artisan migrate
 #   docker compose exec streamly /app/streamly artisan db:seed --force --seeder RolesAndPermissionsSeeder
@@ -7,8 +11,7 @@
 #   docker compose exec -it streamly /app/streamly artisan streamly:create-owner
 services:
   streamly:
-    image: streamly:latest
-    build: ../..
+    image: ${STREAMLY_IMAGE:-ghcr.io/mrahmedelkady/streamly:latest}
     env_file: streamly.env
     environment:
       DB_HOST: postgres
@@ -52,6 +55,8 @@ services:
   caddy:
     image: caddy:2-alpine
     ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      STREAMLY_DOMAIN: ${STREAMLY_DOMAIN:?set STREAMLY_DOMAIN in .env next to this file}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
