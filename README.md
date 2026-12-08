@@ -272,10 +272,12 @@ database is `storage/streamly.db`.
 
 ```bash
 cp .env.example .env              # set DEV_OWNER_EMAIL / DEV_OWNER_PASSWORD
+# DB_KEY before anything else: the first artisan command creates the database
+# file, encrypted with whatever DB_KEY is at that moment (optional in development).
+sed -i "s/^DB_KEY=.*/DB_KEY=$(openssl rand -hex 32)/" .env
 ./artisan key:generate
-sed -i "s/^DB_KEY=.*/DB_KEY=$(openssl rand -hex 32)/" .env   # optional in development
-./artisan migrate
-./artisan db:seed                 # roles, permissions, encoding profiles, the dev owner
+./artisan streamly:setup          # migrate + roles, permissions, encoding profiles
+./artisan db:seed                 # also creates the dev owner from DEV_OWNER_*
 go run .                          # API on http://127.0.0.1:3000 (or `air` for reload)
 pnpm --dir resources/frontend install
 pnpm --dir resources/frontend dev # http://localhost:5173, proxies /api to :3000
@@ -284,7 +286,7 @@ pnpm --dir resources/frontend dev # http://localhost:5173, proxies /api to :3000
 Tests:
 
 ```bash
-go test ./...                         # uses the dev database; run migrate + db:seed first
+go test ./...                         # uses the dev database; run streamly:setup first
 pnpm --dir resources/frontend test
 pnpm --dir resources/frontend typecheck
 shellcheck install.sh

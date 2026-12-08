@@ -64,11 +64,10 @@ jobs:
       - name: Prepare database
         run: |
           cp .env.example .env
-          go run . artisan key:generate
+          # DB_KEY first: any artisan command creates the database file.
           sed -i "s/^DB_KEY=.*/DB_KEY=$(openssl rand -hex 32)/" .env
-          go run . artisan migrate
-          go run . artisan db:seed --force --seeder RolesAndPermissionsSeeder
-          go run . artisan db:seed --force --seeder EncodingProfilesSeeder
+          go run . artisan key:generate
+          go run . artisan streamly:setup
       - run: go vet ./...
       - run: go test ./...
       - name: Lint install.sh

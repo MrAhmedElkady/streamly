@@ -103,9 +103,7 @@ sudo chgrp streamly /etc/streamly/streamly.env && sudo chmod 0640 /etc/streamly/
 sudo install -m 0644 deploy/systemd/streamly.service /etc/systemd/system/
 
 sudo -u streamly sh -c 'set -a; . /etc/streamly/streamly.env; cd /var/lib/streamly; \
-  /opt/streamly/streamly artisan migrate && \
-  /opt/streamly/streamly artisan db:seed --force --seeder RolesAndPermissionsSeeder && \
-  /opt/streamly/streamly artisan db:seed --force --seeder EncodingProfilesSeeder && \
+  /opt/streamly/streamly artisan streamly:setup && \
   /opt/streamly/streamly artisan streamly:create-owner'
 sudo systemctl daemon-reload && sudo systemctl enable --now streamly
 streamly healthcheck && echo healthy
@@ -222,7 +220,7 @@ for moving configuration between installations, but it is not a backup.
 - **install.sh:** `sudo bash /opt/streamly/install.sh --upgrade` (backup, migrate, health
   check, automatic rollback).
 - **Docker:** pull the new image and recreate the container; the entrypoint migrates.
-- **Manual:** back up, replace the binary, run `streamly artisan migrate`, then
+- **Manual:** back up, replace the binary, run `streamly artisan streamly:setup`, then
   `systemctl restart streamly`.
 
 Local runs resume about 5 s after a restart; agent runs are not interrupted.

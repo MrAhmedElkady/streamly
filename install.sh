@@ -562,9 +562,9 @@ install_binary() {
 }
 
 migrate_and_seed() {
-	run "Database migration" as_streamly artisan migrate
-	run "Roles and permissions" as_streamly artisan db:seed --force --seeder RolesAndPermissionsSeeder
-	run "Encoding profiles" as_streamly artisan db:seed --force --seeder EncodingProfilesSeeder
+	# streamly:setup migrates and seeds, and exits non-zero on any failure
+	# (the built-in migrate/db:seed print errors but exit 0).
+	run "Database setup" as_streamly artisan streamly:setup
 	ok "Database ready (encrypted: $DATA_DIR/streamly.db)"
 }
 

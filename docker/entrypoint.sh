@@ -35,9 +35,8 @@ if [ "${1:-serve}" != serve ]; then
 	exec /app/streamly "$@"
 fi
 
-/app/streamly artisan migrate
-/app/streamly artisan db:seed --force --seeder RolesAndPermissionsSeeder >/dev/null
-/app/streamly artisan db:seed --force --seeder EncodingProfilesSeeder >/dev/null
+# Migrate and seed; exits non-zero (and stops the container) on any failure.
+/app/streamly artisan streamly:setup
 
 # First start: create the admin. The password is printed once, to the log.
 if [ ! -f "$STORAGE/.admin-created" ] && [ -n "${STREAMLY_ADMIN_EMAIL:-}" ]; then
