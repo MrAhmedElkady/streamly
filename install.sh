@@ -35,6 +35,7 @@ MODE="install"   # install | upgrade | uninstall
 PURGE=false
 SKIP_DEPS=false
 FAILED_SHOWN=false
+REUSE_CONFIG=false  # reinstalling after --uninstall (without --purge): keep keys and data
 ORIGINAL_ARGS=("$@")   # kept for the sudo re-exec; the loop below consumes "$@"
 
 RED=$'\033[0;31m'; GREEN=$'\033[0;32m'; YELLOW=$'\033[1;33m'; BLUE=$'\033[0;34m'
@@ -735,10 +736,21 @@ do_install() {
 	step "Installing Streamly"
 	create_user_and_dirs
 	install_binary
-	write_env
+	if $REUSE_CONFIG; then
+		# The database is encrypted with the DB_KEY in this file: new keys
+		# would lock it forever. Keep the configuration and the accounts.
+		ok "Keeping the existing configuration and keys ($ENV_FILE)"
+		set_env APP_PORT "$PORT"
+	else
+		write_env
+	fi
 	write_service
 	migrate_and_seed
-	create_admin
+	if $REUSE_CONFIG; then
+		ok "Your existing accounts are kept"
+	else
+		create_admin
+	fi
 	setup_caddy
 	step "Starting Streamly"
 	open_firewall
@@ -820,12 +832,16 @@ summary() {
 	printf '%s  Streamly %s is installed and running%s\n' "$GREEN$BOLD" "${NEW_VERSION:-}" "$NC"
 	printf '%s══════════════════════════════════════════════════════════════%s\n' "$GREEN" "$NC"
 	printf '  Open:        %s%s%s\n' "$YELLOW" "$url" "$NC"
-	printf '  Email:       %s\n' "$ADMIN_EMAIL"
-	if [ -t 1 ]; then
-		printf '  Password:    %s%s%s  (also in %s)\n' "$BOLD$RED" "$ADMIN_PASSWORD" "$NC" "$CRED_FILE"
+	if $REUSE_CONFIG; then
+		printf '  Accounts:    unchanged (sign in as before)\n'
 	else
-		# Not a terminal (CI, logs): never print the password.
-		printf '  Password:    sudo cat %s\n' "$CRED_FILE"
+		printf '  Email:       %s\n' "$ADMIN_EMAIL"
+		if [ -t 1 ]; then
+			printf '  Password:    %s%s%s  (also in %s)\n' "$BOLD$RED" "$ADMIN_PASSWORD" "$NC" "$CRED_FILE"
+		else
+			# Not a terminal (CI, logs): never print the password.
+			printf '  Password:    sudo cat %s\n' "$CRED_FILE"
+		fi
 	fi
 	printf '  Config:      %s\n' "$ENV_FILE"
 	printf '  Data:        %s  (encrypted database + media)\n' "$DATA_DIR"
@@ -845,6 +861,10 @@ main() {
 	if [ "$MODE" = install ] && [ -f "$ENV_FILE" ] && [ -x "$INSTALL_DIR/streamly" ]; then
 		info "An existing install was found; upgrading it (your data and settings are kept)."
 		MODE=upgrade
+	elif [ "$MODE" = install ] && [ -f "$ENV_FILE" ]; then
+		info "Found the configuration of a removed install; reinstalling with your existing data and keys."
+		info "For a clean install instead, run: bash install.sh --uninstall --purge"
+		REUSE_CONFIG=true
 	fi
 	detect_system
 	case "$MODE" in
