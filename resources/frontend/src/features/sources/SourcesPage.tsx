@@ -1,5 +1,6 @@
 import { ListVideo, MoreHorizontal, Plus, RefreshCw, Waypoints } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { EmptyState } from '@/components/EmptyState'
@@ -13,7 +14,6 @@ import { useCan } from '@/features/auth/api'
 import { formatBitrate, resolution, timeAgo } from '@/lib/format'
 import type { Source } from '@/types/api'
 import { useDeleteSource, useProbeSource, useSources } from './api'
-import { ImportM3UDialog } from './ImportM3UDialog'
 import { SourceDialog } from './SourceDialog'
 
 const TYPE_LABEL: Record<Source['type'], string> = { hls: 'HLS / HTTP', rtmp: 'RTMP', srt: 'SRT', file: 'File', playlist: 'Playlist' }
@@ -23,7 +23,6 @@ export function SourcesPage() {
   const canManage = useCan('sources.manage')
   const [editing, setEditing] = useState<Source | undefined>()
   const [open, setOpen] = useState(false)
-  const [importing, setImporting] = useState(false)
 
   const openNew = () => {
     setEditing(undefined)
@@ -37,7 +36,7 @@ export function SourcesPage() {
         description="HLS and IPTV streams, RTMP and SRT inputs, and media files you can broadcast from."
         actions={canManage && (
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={() => setImporting(true)}><ListVideo /> Import playlist</Button>
+            <Button variant="outline" asChild><Link to="/playlists"><ListVideo /> IPTV playlists</Link></Button>
             <Button onClick={openNew}><Plus /> Add source</Button>
           </div>
         )}
@@ -52,14 +51,13 @@ export function SourcesPage() {
         ) : data.length === 0 ? (
           <EmptyState icon={Waypoints} title="No sources yet" description="Add the stream or file you want to broadcast. Streamly checks it right away and shows its resolution, frame rate and codecs.">
             {canManage && <Button size="sm" onClick={openNew}><Plus /> Add source</Button>}
-            {canManage && <Button size="sm" variant="outline" onClick={() => setImporting(true)}><ListVideo /> Import an IPTV / M3U playlist</Button>}
+            {canManage && <Button size="sm" variant="outline" asChild><Link to="/playlists"><ListVideo /> Add channels from an IPTV playlist</Link></Button>}
           </EmptyState>
         ) : (
           <SourceTable sources={data} canManage={canManage} onEdit={(s) => { setEditing(s); setOpen(true) }} />
         )}
       </Page>
       <SourceDialog open={open} onOpenChange={setOpen} source={editing} />
-      <ImportM3UDialog open={importing} onOpenChange={setImporting} />
     </>
   )
 }

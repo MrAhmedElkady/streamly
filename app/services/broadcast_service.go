@@ -289,6 +289,95 @@ func (s *BroadcastService) Update(id string, in BroadcastInput) (*models.Broadca
 	return s.Find(id)
 }
 
+// AdjustInput changes what a broadcast airs without editing the rest of it.
+// Nil fields stay as they are; an empty OverlayTemplateID removes the overlay.
+type AdjustInput struct {
+	EncodingProfileID *string `json:"encoding_profile_id"`
+	PrimarySourceID   *string `json:"primary_source_id"`
+	OverlayTemplateID *string `json:"overlay_template_id"`
+}
+
+// Adjust applies quick changes from the Studio's on-air panel. A running
+// broadcast is restarted so FFmpeg picks them up (a few seconds off air);
+// a stopped one just keeps them for its next start. It reports whether a
+// restart was started.
+func (s *BroadcastService) Adjust(id string, in AdjustInput, userID string) (*models.Broadcast, bool, error) {
+	if in.EncodingProfileID == nil && in.PrimarySourceID == nil && in.OverlayTemplateID == nil {
+		return nil, false, fieldError("encoding_profile_id", "Nothing to change.")
+	}
+	q := facades.Orm().Query()
+	if in.EncodingProfileID != nil {
+		if ok, _ := q.Model(&models.EncodingProfile{}).Where("id", *in.EncodingProfileID).Exists(); !ok {
+			return nil, false, fieldError("encoding_profile_id", "Choose an encoding profile.")
+		}
+	}
+	if in.PrimarySourceID != nil {
+		if ok, _ := facades.Orm().Query().Model(&models.Source{}).Where("id", *in.PrimarySourceID).Exists(); !ok {
+			return nil, false, fieldError("primary_source_id", "That source doesn't exist.")
+		}
+	}
+	if in.OverlayTemplateID != nil && *in.OverlayTemplateID != "" {
+		if ok, _ := facades.Orm().Query().Model(&models.OverlayTemplate{}).Where("id", *in.OverlayTemplateID).Exists(); !ok {
+			return nil, false, fieldError("overlay_template_id", "That overlay doesn't exist.")
+		}
+	}
+	var active bool
+	changes := map[string]any{}
+	err := facades.Orm().Transaction(func(tx orm.Query) error {
+		var b models.Broadcast
+		if err := tx.LockForUpdate().Where("id", id).First(&b); err != nil || b.ID == "" {
+			return ErrNotFound
+		}
+		active = broadcast.Status(b.Status).IsActive()
+		if b.Status == string(broadcast.Stopping) {
+			return &ConflictError{Message: "The broadcast is stopping. Try again in a moment."}
+		}
+		update := map[string]any{}
+		if in.EncodingProfileID != nil {
+			update["encoding_profile_id"] = *in.EncodingProfileID
+		}
+		if in.OverlayTemplateID != nil {
+			if *in.OverlayTemplateID == "" {
+				update["overlay_template_id"] = nil
+			} else {
+				update["overlay_template_id"] = *in.OverlayTemplateID
+			}
+		}
+		if len(update) > 0 {
+			if _, err := tx.Model(&models.Broadcast{}).Where("id", id).Update(update); err != nil {
+				return err
+			}
+		}
+		for k, v := range update {
+			changes[k] = v
+		}
+		if in.PrimarySourceID != nil {
+			// The new source leaves the fallback list if it was on it.
+			if _, err := tx.Exec(`DELETE FROM broadcast_sources WHERE broadcast_id = ? AND (role = 'primary' OR source_id = ?)`, id, *in.PrimarySourceID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO broadcast_sources (id, broadcast_id, source_id, role, priority) VALUES (?, ?, ?, 'primary', 0)`,
+				models.NewID(), id, *in.PrimarySourceID); err != nil {
+				return err
+			}
+			changes["primary_source_id"] = *in.PrimarySourceID
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	s.audit.Record(nil, AuditEntry{ActorID: userID, Action: "broadcast.adjusted", SubjectType: "broadcast", SubjectID: id, Changes: changes})
+	if active {
+		if err := s.Restart(id, userID); err != nil {
+			b, _ := s.Find(id)
+			return b, false, err
+		}
+	}
+	b, err := s.Find(id)
+	return b, active, err
+}
+
 func (s *BroadcastService) replaceLinks(tx orm.Query, id string, in BroadcastInput) error {
 	if _, err := tx.Exec(`DELETE FROM broadcast_sources WHERE broadcast_id = ?`, id); err != nil {
 		return err

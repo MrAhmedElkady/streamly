@@ -1,4 +1,4 @@
-import { ChevronLeft, Grid2x2Check, Loader2, Redo2, ScanEye, Undo2 } from 'lucide-react'
+import { ChevronLeft, Grid2x2Check, Loader2, Radio, Redo2, ScanEye, SlidersHorizontal, Undo2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useBlocker, useParams } from 'react-router'
 import { toast } from 'sonner'
@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCan } from '@/features/auth/api'
+import { isActive, useBroadcasts } from '@/features/broadcasts/api'
 import { useImages } from '@/features/media/api'
 import { useSources } from '@/features/sources/api'
 import { ApiError } from '@/lib/api'
@@ -17,6 +18,7 @@ import { cn } from '@/lib/utils'
 import type { MediaAsset } from '@/types/api'
 import { renderPreview, useSaveTemplate, useTemplate } from './api'
 import { LayersPanel } from './LayersPanel'
+import { OnAirPanel } from './OnAirPanel'
 import { PropertiesPanel } from './PropertiesPanel'
 import { Stage } from './Stage'
 import { useStudio } from './store'
@@ -45,10 +47,10 @@ export function StudioEditor() {
       </div>
     )
   }
-  return <Editor templateId={template.id} description={template.description} />
+  return <Editor templateId={template.id} description={template.description} updatedAt={template.updated_at} />
 }
 
-function Editor({ templateId, description }: { templateId: string; description: string }) {
+function Editor({ templateId, description, updatedAt }: { templateId: string; description: string; updatedAt: string }) {
   const scene = useStudio((s) => s.scene)!
   const name = useStudio((s) => s.name)
   const dirty = useStudio((s) => s.dirty)
@@ -63,6 +65,9 @@ function Editor({ templateId, description }: { templateId: string; description: 
   const images = useImages()
   const sources = useSources()
   const [startedAt] = useState(() => Date.now())
+  const [side, setSide] = useState<'properties' | 'onair'>('properties')
+  const broadcasts = useBroadcasts()
+  const liveCount = (broadcasts.data ?? []).filter((b) => b.overlay_template_id === templateId && isActive(b.status)).length
   const [preview, setPreview] = useState<{ url: string | null; loading: boolean; error?: string } | null>(null)
 
   const assets = useMemo(() => new Map<string, MediaAsset>((images.data ?? []).map((a) => [a.id, a])), [images.data])
@@ -129,7 +134,20 @@ function Editor({ templateId, description }: { templateId: string; description: 
           <Stage assets={assets} backgroundSourceId={bgSource} startedAt={startedAt} />
           <TimelineBar />
         </div>
-        <aside className="w-80 shrink-0 overflow-y-auto border-l border-border bg-surface"><PropertiesPanel /></aside>
+        <aside className="flex w-80 shrink-0 flex-col border-l border-border bg-surface">
+          <div role="tablist" aria-label="Side panel" className="flex shrink-0 gap-1 border-b border-border px-2 py-1.5">
+            {(['properties', 'onair'] as const).map((t) => (
+              <button key={t} type="button" role="tab" aria-selected={side === t} onClick={() => setSide(t)}
+                className={cn('flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors',
+                  side === t ? 'bg-surface-raised text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground')}>
+                {t === 'properties' ? <><SlidersHorizontal className="size-3.5" /> Properties</> : <><Radio className="size-3.5" /> On air{liveCount > 0 && <span className="size-1.5 rounded-full bg-status-live" />}</>}
+              </button>
+            ))}
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto" role="tabpanel">
+            {side === 'properties' ? <PropertiesPanel /> : <OnAirPanel templateId={templateId} templateUpdatedAt={updatedAt} />}
+          </div>
+        </aside>
       </div>
 
       <Dialog open={!!preview} onOpenChange={(o) => { if (!o) { if (preview?.url) URL.revokeObjectURL(preview.url); setPreview(null) } }}>

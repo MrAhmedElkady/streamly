@@ -42,20 +42,40 @@ var (
 	ErrEmpty        = errors.New("no channels found: the file is empty or is not an M3U playlist")
 )
 
+// errTooMany stops Parse at MaxChannels.
+var errTooMany = fmt.Errorf("the playlist has more than %d channels", MaxChannels)
+
 // Parse reads a playlist. base, when not nil, resolves relative entries.
 // Entries that are not http(s), rtmp(s) or srt URLs are skipped.
 func Parse(r io.Reader, base *url.URL) ([]Channel, error) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	var out []Channel
+	err := Scan(r, base, func(ch Channel) error {
+		out = append(out, ch)
+		if len(out) > MaxChannels {
+			return errTooMany
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Scan reads a playlist of any size and calls fn for each channel as it is
+// read; an error from fn stops the scan and is returned. It returns ErrEmpty
+// when no channel was found.
+func Scan(r io.Reader, base *url.URL, fn func(Channel) error) error {
+	lr := newLineReader(r)
 
 	var (
-		out     []Channel
+		count   int
 		pending Channel // info gathered from #-lines for the next URL
 		lineNo  int
 	)
-	for sc.Scan() {
+	for lr.next() {
 		lineNo++
-		line := strings.TrimSpace(sc.Text())
+		line := strings.TrimSpace(lr.text())
 		if lineNo == 1 {
 			line = strings.TrimPrefix(line, "\ufeff") // UTF-8 BOM
 		}
@@ -66,7 +86,7 @@ func Parse(r io.Reader, base *url.URL) ([]Channel, error) {
 		switch {
 		case strings.HasPrefix(upper, "#EXT-X-STREAM-INF"), strings.HasPrefix(upper, "#EXT-X-TARGETDURATION"),
 			strings.HasPrefix(upper, "#EXT-X-MEDIA-SEQUENCE"):
-			return nil, ErrSingleStream
+			return ErrSingleStream
 		case strings.HasPrefix(upper, "#EXTINF:"):
 			info := parseExtinf(line[len("#EXTINF:"):])
 			// #EXTGRP / #EXTVLCOPT may come before #EXTINF: keep what they set.
@@ -103,19 +123,19 @@ func Parse(r io.Reader, base *url.URL) ([]Channel, error) {
 			}
 			ch.Name = clean(ch.Name, 120)
 			ch.Group = clean(ch.Group, 80)
-			out = append(out, ch)
-			if len(out) > MaxChannels {
-				return nil, fmt.Errorf("the playlist has more than %d channels", MaxChannels)
+			count++
+			if err := fn(ch); err != nil {
+				return err
 			}
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("read playlist: %w", err)
+	if err := lr.err; err != nil {
+		return fmt.Errorf("read playlist: %w", err)
 	}
-	if len(out) == 0 {
-		return nil, ErrEmpty
+	if count == 0 {
+		return ErrEmpty
 	}
-	return out, nil
+	return nil
 }
 
 // parseExtinf reads `-1 key="value" key=value,Display name`.
@@ -273,3 +293,51 @@ func clean(s string, max int) string {
 	}
 	return s
 }
+
+// maxLine is the longest line kept; longer ones (junk, embedded images) are
+// skipped instead of failing the whole playlist.
+const maxLine = 64 * 1024
+
+// lineReader yields lines of any length, skipping over-long ones.
+type lineReader struct {
+	r    *bufio.Reader
+	line []byte
+	err  error
+}
+
+func newLineReader(r io.Reader) *lineReader {
+	return &lineReader{r: bufio.NewReaderSize(r, 256*1024)}
+}
+
+func (l *lineReader) next() bool {
+	l.line = l.line[:0]
+	tooLong := false
+	for {
+		chunk, err := l.r.ReadSlice('\n')
+		if !tooLong {
+			if len(l.line)+len(chunk) > maxLine {
+				tooLong = true
+				l.line = l.line[:0]
+			} else {
+				l.line = append(l.line, chunk...)
+			}
+		}
+		switch {
+		case err == nil:
+			if tooLong {
+				tooLong = false
+				continue // drop it, read the next line
+			}
+			return true
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		case errors.Is(err, io.EOF):
+			return len(l.line) > 0 && !tooLong
+		default:
+			l.err = err
+			return false
+		}
+	}
+}
+
+func (l *lineReader) text() string { return string(l.line) }

@@ -30,6 +30,7 @@ const router = createBrowserRouter([
               { path: 'studio/:id', lazy: page(() => import('@/features/studio/StudioEditor'), 'StudioEditor') },
           { path: 'schedules', lazy: page(() => import('@/features/schedules/SchedulesPage'), 'SchedulesPage') },
           { path: 'sources', lazy: page(() => import('@/features/sources/SourcesPage'), 'SourcesPage') },
+          { path: 'playlists', lazy: page(() => import('@/features/playlists/PlaylistsPage'), 'PlaylistsPage') },
           { path: 'destinations', lazy: page(() => import('@/features/destinations/DestinationsPage'), 'DestinationsPage') },
           { path: 'media', lazy: page(() => import('@/features/media/MediaPage'), 'MediaPage') },
           { path: 'servers', lazy: page(() => import('@/features/servers/ServersPage'), 'ServersPage') },

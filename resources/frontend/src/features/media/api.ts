@@ -24,6 +24,10 @@ export function useMedia(filter: MediaFilter) {
 }
 
 export function useImages() {
+  const qc = useQueryClient()
+  useTopic<MediaAsset>('media', (e) => {
+    if (e.type === 'media.ready') qc.invalidateQueries({ queryKey: mediaKey })
+  })
   return useQuery({ queryKey: [...mediaKey, 'images'], queryFn: () => api.get<MediaAsset[]>('media?kind=image') })
 }
 

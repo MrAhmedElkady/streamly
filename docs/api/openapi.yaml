@@ -506,7 +506,7 @@
     },
     "/sources/m3u": {
       "post": {
-        "summary": "Read an IPTV/M3U channel playlist (URL or text) and list its channels; saves nothing",
+        "summary": "Read a small IPTV/M3U playlist (URL max 16 MB, or text) and list its channels; saves nothing. Use /iptv-playlists for big lists",
         "tags": [
           "sources"
         ],
@@ -583,6 +583,308 @@
             "$ref": "#/components/responses/Error"
           },
           "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
+    "/iptv-playlists": {
+      "get": {
+        "summary": "Saved IPTV playlists with download status and counts",
+        "tags": [
+          "iptv"
+        ],
+        "x-permission": "sources.view",
+        "description": "Requires the `sources.view` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      },
+      "post": {
+        "summary": "Save a playlist from a URL, a chunked upload or text; downloads and indexes in the background (any size up to STREAMLY_PLAYLIST_MAX_MB)",
+        "tags": [
+          "iptv"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaylistInput"
+              }
+            }
+          }
+        },
+        "x-permission": "sources.manage",
+        "description": "Requires the `sources.manage` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
+    "/iptv-playlists/{id}": {
+      "get": {
+        "summary": "A playlist with its groups (in playlist order, ?kind=live|movie|series) and counts per kind",
+        "tags": [
+          "iptv"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-permission": "sources.view",
+        "description": "Requires the `sources.view` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a saved playlist (sources added from it stay)",
+        "tags": [
+          "iptv"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "x-permission": "sources.manage",
+        "description": "Requires the `sources.manage` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
+    "/iptv-playlists/{id}/channels": {
+      "get": {
+        "summary": "One page of channels: ?group=&kind=live|movie|series&search=&page=1&per_page=100 (max 500); meta has total and pages. URLs are shown with credentials hidden",
+        "tags": [
+          "iptv"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-permission": "sources.view",
+        "description": "Requires the `sources.view` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
+    "/iptv-playlists/{id}/refresh": {
+      "post": {
+        "summary": "Download a URL playlist again; the old copy stays browsable until the new one is ready",
+        "tags": [
+          "iptv"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "x-permission": "sources.manage",
+        "description": "Requires the `sources.manage` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
+    "/iptv-playlists/{id}/import": {
+      "post": {
+        "summary": "Add chosen channels ({indexes}) or a whole group ({group}, up to 200) as sources",
+        "tags": [
+          "iptv"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaylistImport"
+              }
+            }
+          }
+        },
+        "x-permission": "sources.manage",
+        "description": "Requires the `sources.manage` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
             "$ref": "#/components/responses/Error"
           },
           "422": {
@@ -3423,6 +3725,65 @@
         }
       }
     },
+    "/broadcasts/{id}/adjust": {
+      "post": {
+        "summary": "Change quality (encoding profile), primary source or overlay; a running broadcast restarts to apply it",
+        "tags": [
+          "broadcasts"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BroadcastAdjust"
+              }
+            }
+          }
+        },
+        "x-permission": "broadcasts.control",
+        "description": "Requires the `broadcasts.control` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
     "/broadcasts/{id}/overlay-text": {
       "get": {
         "summary": "Overlay texts that can change while live",
@@ -3712,6 +4073,64 @@
                 }
               }
             }
+          }
+        }
+      },
+      "PlaylistInput": {
+        "type": "object",
+        "description": "One of url (downloaded by the server through the egress policy), upload_id (a finished POST /media-uploads chunked upload, not completed) or content (max 3 MB).",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "url": {
+            "type": "string"
+          },
+          "upload_id": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "user_agent": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "Sent when downloading the list, and to channels without their own"
+          }
+        }
+      },
+      "PlaylistImport": {
+        "type": "object",
+        "description": "indexes (up to 200) or group.",
+        "properties": {
+          "indexes": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "integer"
+            }
+          },
+          "group": {
+            "type": "string"
+          }
+        }
+      },
+      "BroadcastAdjust": {
+        "type": "object",
+        "description": "Only the fields given change.",
+        "properties": {
+          "encoding_profile_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "primary_source_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "overlay_template_id": {
+            "type": "string",
+            "description": "Overlay id, or empty to remove the overlay"
           }
         }
       },

@@ -136,6 +136,7 @@ cleans up.
 | `STREAMLY_METRICS_TOKEN` | Enables `/metrics` (see Monitoring). |
 | `STREAMLY_MAX_CONCURRENT_RUNS` | What this machine sustains at encoding speed ≥ 1.0. See `docs/load-test.md`. |
 | `STREAMLY_EGRESS_ALLOW` | Private addresses that sources or destinations may reach. Empty blocks every private range, which is right for most installs. |
+| `STREAMLY_PLAYLIST_MAX_MB` | Largest IPTV playlist the server downloads or accepts as an upload (default 2048). Saved lists are stored in `storage/iptv/`. |
 | `MAIL_*` | SMTP for email notifications. |
 | `STREAMLY_REPO` | `owner/name` of the GitHub repository releases come from (updates). |
 | `STREAMLY_GITHUB_TOKEN` | Read token for a private repository: update checks and downloads. |

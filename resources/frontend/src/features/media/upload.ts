@@ -12,6 +12,20 @@ export async function uploadFile(
   onProgress: (fraction: number) => void,
   signal?: AbortSignal,
 ): Promise<MediaAsset> {
+  const id = await uploadChunks(file, folderId, onProgress, signal)
+  return api.post<MediaAsset>(`media-uploads/${id}/complete`)
+}
+
+/**
+ * Sends the file in chunks and returns the upload id without finishing it,
+ * for features that take the file over (IPTV playlists).
+ */
+export async function uploadChunks(
+  file: File,
+  folderId: string | null,
+  onProgress: (fraction: number) => void,
+  signal?: AbortSignal,
+): Promise<string> {
   const begin = await api.post<{ upload_id: string; chunk_size: number }>('media-uploads', {
     filename: file.name, size: file.size, folder_id: folderId,
   })
@@ -35,7 +49,7 @@ export async function uploadFile(
       offset = status.offset
     }
   }
-  return api.post<MediaAsset>(`media-uploads/${id}/complete`)
+  return id
 }
 
 async function putChunk(id: string, offset: number, blob: Blob, signal?: AbortSignal): Promise<number> {

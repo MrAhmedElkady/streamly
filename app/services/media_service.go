@@ -467,3 +467,24 @@ func AssetResource(a *models.MediaAsset) map[string]any {
 		"source_path": a.StoragePath, "created_at": a.CreatedAt, "updated_at": a.UpdatedAt,
 	}
 }
+
+// TakeUpload hands a finished chunked upload to another feature (playlists)
+// instead of the media library: the file moves to dest and the upload ends.
+func (s *MediaService) TakeUpload(id, userID, dest string) (string, error) {
+	up, err := s.loadUpload(id, userID)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(up.TempPath)
+	if err != nil || info.Size() != up.Size {
+		return "", &ConflictError{Message: "The upload is incomplete."}
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil {
+		return "", err
+	}
+	if err := os.Rename(up.TempPath, dest); err != nil {
+		return "", err
+	}
+	facades.Cache().Forget("upload:" + id)
+	return up.Filename, nil
+}

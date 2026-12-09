@@ -1,10 +1,14 @@
-import { Check, ChevronsUpDown } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { Check, ChevronsUpDown, Loader2, Upload } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { fontFamilyFor, useFonts, useImages } from '@/features/media/api'
+import { useCan } from '@/features/auth/api'
+import { fontFamilyFor, mediaKey, useFonts, useImages } from '@/features/media/api'
+import { uploadFile } from '@/features/media/upload'
 import { cn } from '@/lib/utils'
 
 export function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
@@ -133,18 +137,73 @@ export function FontSelect({ value, onChange, needs }: { value: string; onChange
 }
 
 export function AssetPicker({ value, onChange }: { value: string | null | undefined; onChange: (id: string) => void }) {
-  const { data } = useImages()
-  const images = (data ?? []).filter((a) => a.status === 'ready')
-  if (!images.length) return <p className="text-xs text-muted-foreground">Upload images in Media first.</p>
+  const { data, isPending } = useImages()
+  const qc = useQueryClient()
+  const canUpload = useCan('media.manage')
+  const input = useRef<HTMLInputElement>(null)
+  const [search, setSearch] = useState('')
+  const [progress, setProgress] = useState<number | null>(null)
+  const [dragging, setDragging] = useState(false)
+  // Images being processed show too, so a fresh upload can be picked at once.
+  const images = (data ?? []).filter((a) => a.status !== 'failed')
+  const shown = search ? images.filter((a) => a.name.toLowerCase().includes(search.toLowerCase())) : images
+
+  const upload = async (files: FileList | File[] | null) => {
+    const list = Array.from(files ?? []).filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(f.name))
+    if (!list.length) { if (files?.length) toast.error('Choose a PNG, JPEG, WebP, GIF or SVG image.'); return }
+    let last: string | null = null
+    try {
+      for (const [i, file] of list.entries()) {
+        const asset = await uploadFile(file, null, (f) => setProgress((i + f) / list.length))
+        last = asset.id
+      }
+      await qc.invalidateQueries({ queryKey: mediaKey })
+      if (last) onChange(last)
+      toast.success(list.length > 1 ? `${list.length} images uploaded` : 'Image uploaded')
+    } catch (e) {
+      toast.error((e as Error).message || 'Upload failed')
+    } finally {
+      setProgress(null)
+      if (input.current) input.current.value = ''
+    }
+  }
+
   return (
-    <div className="grid max-h-56 grid-cols-3 gap-1.5 overflow-y-auto pr-1">
-      {images.map((a) => (
-        <button key={a.id} type="button" title={a.name} onClick={() => onChange(a.id)}
-          className={cn('aspect-square overflow-hidden rounded-md border bg-[repeating-conic-gradient(#2a2e33_0%_25%,#24272b_0%_50%)] bg-[length:12px_12px] p-1',
-            value === a.id ? 'border-brand ring-2 ring-brand/40' : 'border-border hover:border-border-strong')}>
-          <img src={a.thumbnail_url} alt={a.name} className="h-full w-full object-contain" />
-        </button>
-      ))}
+    <div
+      className={cn('space-y-2 rounded-md', dragging && 'outline-2 outline-dashed outline-brand')}
+      onDragOver={(e) => { if (canUpload && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true) } }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => { if (!canUpload) return; e.preventDefault(); setDragging(false); upload(e.dataTransfer.files) }}
+    >
+      <div className="flex gap-1.5">
+        {images.length > 6 && <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search images" aria-label="Search images" className="h-8 text-xs" />}
+        {canUpload && (
+          <>
+            <input ref={input} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" multiple hidden onChange={(e) => upload(e.target.files)} />
+            <Button type="button" size="sm" variant="outline" className={cn('shrink-0', images.length <= 6 && 'w-full')} disabled={progress !== null} onClick={() => input.current?.click()}>
+              {progress !== null ? <><Loader2 className="animate-spin" /> {Math.round(progress * 100)}%</> : <><Upload /> Upload image</>}
+            </Button>
+          </>
+        )}
+      </div>
+      {isPending ? (
+        <p className="text-xs text-muted-foreground">Loading images…</p>
+      ) : !images.length ? (
+        <p className="text-xs text-muted-foreground">{canUpload ? 'No images yet. Upload one, or drop it here.' : 'No images yet. Ask someone who manages media to upload one.'}</p>
+      ) : (
+        <div className="grid max-h-56 grid-cols-3 gap-1.5 overflow-y-auto pr-1">
+          {shown.map((a) => (
+            <button key={a.id} type="button" title={a.name} aria-label={a.name} aria-pressed={value === a.id} onClick={() => onChange(a.id)}
+              className={cn('relative aspect-square overflow-hidden rounded-md border bg-[repeating-conic-gradient(#2a2e33_0%_25%,#24272b_0%_50%)] bg-[length:12px_12px] p-1',
+                value === a.id ? 'border-brand ring-2 ring-brand/40' : 'border-border hover:border-border-strong')}>
+              {a.status === 'ready' && a.thumbnail_url
+                ? <img src={a.thumbnail_url} alt="" className="h-full w-full object-contain" />
+                : <Loader2 className="m-auto size-4 animate-spin text-muted-foreground" />}
+            </button>
+          ))}
+          {!shown.length && <p className="col-span-3 text-xs text-muted-foreground">No image matches.</p>}
+        </div>
+      )}
     </div>
   )
 }

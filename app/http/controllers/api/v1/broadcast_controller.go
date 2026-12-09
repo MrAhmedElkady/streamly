@@ -210,6 +210,19 @@ func (c *BroadcastController) Restart(ctx http.Context) http.Response {
 	return api.Data(ctx, http.StatusAccepted, http.Json{"status": "restarting"})
 }
 
+// Adjust changes the quality, source or overlay; a running broadcast restarts.
+func (c *BroadcastController) Adjust(ctx http.Context) http.Response {
+	var in services.AdjustInput
+	if res, ok := bind(ctx, &in); !ok {
+		return res
+	}
+	b, restarted, err := c.svc.Adjust(ctx.Request().Route("id"), in, userID(ctx))
+	if err != nil {
+		return fail(ctx, err)
+	}
+	return api.Data(ctx, http.StatusOK, http.Json{"broadcast": c.resource(b, true), "restarted": restarted})
+}
+
 func (c *BroadcastController) Runs(ctx http.Context) http.Response {
 	var runs []models.BroadcastRun
 	if err := facades.Orm().Query().Where("broadcast_id", ctx.Request().Route("id")).

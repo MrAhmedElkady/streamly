@@ -199,14 +199,29 @@ the one quality that matches your output (for example 720p) before starting.
 FFmpeg then downloads one stream instead of several, which matters a lot on a
 slow connection.
 
-### Import a channel list (IPTV / M3U)
+### IPTV playlists (M3U)
 
-**Sources → Import playlist** reads an M3U channel list from a link (your IPTV
-provider's `get.php?…type=m3u_plus` URL, for example), a file, or pasted text.
-Search the channels, filter by group, tick the ones you want, and **Add**:
-each becomes a source with its name, and with the User-Agent or Referer from
-the playlist (`#EXTVLCOPT` lines). Up to 200 channels per import; they are
-checked one at a time, because many IPTV accounts allow only one connection.
+**IPTV playlists → Add playlist** saves your provider's M3U list on the
+server, from a link (your provider's `get.php?…type=m3u_plus` URL, for
+example), an uploaded file, or pasted text. Lists of any size work, up to
+`STREAMLY_PLAYLIST_MAX_MB` (2048 MB by default): a 400 MB list with 2 million
+entries downloads and is sorted in under a minute, in the background, with
+progress on the page.
+
+Then browse it like a catalog: switch between **Live TV**, **Movies** and
+**Series**, pick a group on the left, search, and page through the channels.
+Tick channels (across pages) or use **Add whole group**, and each one becomes a
+source with its name and the User-Agent or Referer from the playlist
+(`#EXTVLCOPT` lines). Up to 200 channels per import; they are checked one at a
+time, because many IPTV accounts allow only one connection. **Refresh**
+downloads a link playlist again; the old copy stays browsable meanwhile.
+
+Everything on the page is also an API (`/api/v1/iptv-playlists`, see
+`docs/api/openapi.yaml`): groups with counts, and channels page by page with
+`?group=&kind=&search=&page=&per_page=`. Channel links are shown with the
+account's username and password hidden. Saved lists live in
+`storage/iptv/<id>.db`, encrypted with `DB_KEY`, and are left out of backups
+(refresh or upload them again after a restore).
 
 Free public channels are often unstable: a channel that is "Reachable" when
 added can freeze later. The Studio preview tells you when a source stops
@@ -217,6 +232,18 @@ sending video.
 The Studio shows the chosen source as a smooth live preview behind your
 overlay (a light 360p stream made on the server, started on demand and stopped
 when you leave). It works over plain `http://SERVER_IP:3000` as well as HTTPS.
+
+Image, logo, watermark and background layers have an **Upload image** button
+(or drop a file on the image list); the image goes to the media library and is
+picked right away.
+
+The **On air** tab runs a broadcast without leaving the editor: go live, stop
+or restart; watch bitrate, frame rate, speed and each destination; put this
+overlay on the broadcast; change the **quality** (encoding profile) or the
+**source**. Changes to a running broadcast restart it (a few seconds off air).
+After you save the overlay, the tab tells you when the saved version is not on
+air yet and restarts with it in one click. Overlay texts that change live
+(without a restart) are there too.
 
 ### Telegram and other RTMP destinations
 

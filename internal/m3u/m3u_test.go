@@ -114,3 +114,21 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestScanSkipsLongLinesAndStreams(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("#EXTM3U\n#EXTINF:-1 group-title=\"A\",One\nhttp://example.com/1.m3u8\n")
+	b.WriteString("#EXTINF:-1," + strings.Repeat("x", 200*1024) + "\nhttp://example.com/junk\n")
+	b.WriteString("#EXTINF:-1 group-title=\"B\",Two\r\nhttp://example.com/2.ts")
+	var got []Channel
+	if err := Scan(strings.NewReader(b.String()), nil, func(c Channel) error { got = append(got, c); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].Name != "One" || got[2].Name != "Two" || got[2].Group != "B" || got[2].URL != "http://example.com/2.ts" {
+		t.Fatalf("got %+v", got)
+	}
+	// the over-long #EXTINF was dropped, so its URL gets a name from the URL
+	if got[1].URL != "http://example.com/junk" || len(got[1].Name) > 120 {
+		t.Fatalf("junk entry %+v", got[1])
+	}
+}

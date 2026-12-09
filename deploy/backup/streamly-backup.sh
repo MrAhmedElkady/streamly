@@ -30,7 +30,7 @@ chown streamly "$dest" 2>/dev/null || true
 #    partial uploads, thumbnails, and the render files of running overlays.
 tar -C "$DATA_DIR/storage" --exclude='./logs' --exclude='./app/media/.uploads' \
     --exclude='./app/media/.thumbs' --exclude='./app/overlay-runs' --exclude='./framework' \
-    --exclude='./backups' --exclude='./previews' -czf "$dest/storage.tar.gz" .
+    --exclude='./backups' --exclude='./previews' --exclude='./iptv' -czf "$dest/storage.tar.gz" .
 
 # 3. Checksums, so a restore can tell a damaged copy before using it.
 ( cd "$dest" && sha256sum streamly.db storage.tar.gz > SHA256SUMS )

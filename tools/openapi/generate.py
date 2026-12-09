@@ -33,7 +33,14 @@ SUMMARIES = {
     "GET /sources/{id}/preview/{file}": "Live 360p HLS preview of a source (index.m3u8 starts it; segments follow). Stops when idle",
     "GET /system/update": "Running version, latest release, update progress (?refresh=1 checks GitHub now)",
     "POST /system/update": "Install a release through the install.sh updater (owner; body {version})",
-    "POST /sources/m3u": "Read an IPTV/M3U channel playlist (URL or text) and list its channels; saves nothing",
+    "POST /sources/m3u": "Read a small IPTV/M3U playlist (URL max 16 MB, or text) and list its channels; saves nothing. Use /iptv-playlists for big lists",
+    "GET /iptv-playlists": "Saved IPTV playlists with download status and counts",
+    "POST /iptv-playlists": "Save a playlist from a URL, a chunked upload or text; downloads and indexes in the background (any size up to STREAMLY_PLAYLIST_MAX_MB)",
+    "GET /iptv-playlists/{id}": "A playlist with its groups (in playlist order, ?kind=live|movie|series) and counts per kind",
+    "GET /iptv-playlists/{id}/channels": "One page of channels: ?group=&kind=live|movie|series&search=&page=1&per_page=100 (max 500); meta has total and pages. URLs are shown with credentials hidden",
+    "POST /iptv-playlists/{id}/refresh": "Download a URL playlist again; the old copy stays browsable until the new one is ready",
+    "POST /iptv-playlists/{id}/import": "Add chosen channels ({indexes}) or a whole group ({group}, up to 200) as sources",
+    "DELETE /iptv-playlists/{id}": "Delete a saved playlist (sources added from it stay)",
     "POST /sources/import": "Create sources from chosen playlist channels (up to 200); probed one at a time",
     "GET /sources/{id}/snapshot": "Current frame of a source as JPEG (studio background)",
     "GET /destination-platforms": "Supported platforms and their ingest URLs",
@@ -104,6 +111,7 @@ SUMMARIES = {
     "POST /broadcasts/{id}/start": "Start a broadcast",
     "POST /broadcasts/{id}/stop": "Stop a broadcast",
     "POST /broadcasts/{id}/restart": "Restart a broadcast",
+    "POST /broadcasts/{id}/adjust": "Change quality (encoding profile), primary source or overlay; a running broadcast restarts to apply it",
     "GET /broadcasts/{id}/overlay-text": "Overlay texts that can change while live",
     "PUT /broadcasts/{id}/overlay-text": "Change an overlay text while live",
 }
@@ -114,6 +122,8 @@ BODIES = {
     "GET /system/update": "Running version, latest release, update progress (?refresh=1 checks GitHub now)",
     "POST /system/update": "Install a release through the install.sh updater (owner; body {version})",
     "POST /sources/m3u": "M3UInput", "POST /sources/import": "ChannelImport",
+    "POST /iptv-playlists": "PlaylistInput", "POST /iptv-playlists/{id}/import": "PlaylistImport",
+    "POST /broadcasts/{id}/adjust": "BroadcastAdjust",
     "POST /destinations": "DestinationInput", "PUT /destinations/{id}": "DestinationInput",
     "POST /broadcasts": "BroadcastInput", "PUT /broadcasts/{id}": "BroadcastInput",
     "POST /schedules": "ScheduleInput", "PUT /schedules/{id}": "ScheduleInput",
@@ -157,6 +167,14 @@ COMPONENTS = {
         "ChannelImport": {"type": "object", "required": ["channels"], "properties": {
             "channels": {"type": "array", "maxItems": 200, "items": {"type": "object", "required": ["name", "url"], "properties": {
                 "name": {"type": "string"}, "url": {"type": "string"}, "user_agent": {"type": "string"}, "referer": {"type": "string"}}}}}},
+        "PlaylistInput": {"type": "object", "description": "One of url (downloaded by the server through the egress policy), upload_id (a finished POST /media-uploads chunked upload, not completed) or content (max 3 MB).", "properties": {
+            "name": {"type": "string", "maxLength": 120}, "url": {"type": "string"}, "upload_id": {"type": "string"}, "content": {"type": "string"},
+            "user_agent": {"type": "string", "maxLength": 512, "description": "Sent when downloading the list, and to channels without their own"}}},
+        "PlaylistImport": {"type": "object", "description": "indexes (up to 200) or group.", "properties": {
+            "indexes": {"type": "array", "maxItems": 200, "items": {"type": "integer"}}, "group": {"type": "string"}}},
+        "BroadcastAdjust": {"type": "object", "description": "Only the fields given change.", "properties": {
+            "encoding_profile_id": {"type": "string", "format": "uuid"}, "primary_source_id": {"type": "string", "format": "uuid"},
+            "overlay_template_id": {"type": "string", "description": "Overlay id, or empty to remove the overlay"}}},
         "DestinationInput": {"type": "object", "required": ["name", "platform", "rtmp_url"], "properties": {
             "name": {"type": "string"},
             "platform": {"type": "string", "description": "See GET /destination-platforms"},
