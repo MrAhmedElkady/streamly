@@ -230,7 +230,7 @@ type CompileTarget struct {
 	// (local broadcasts only: agents get plain filter graphs).
 	Static bool
 	Start  time.Time
-	Fit    []overlay.Rect
+	Keep   []int // segments of the running version (live updates)
 }
 
 // CompileFor compiles a template and, in Static mode, renders its fixed
@@ -248,7 +248,7 @@ func (s *OverlayService) CompileFor(ctx context.Context, templateID string, t Co
 		sc = overlay.ScaleScene(sc, float64(t.Height)/float64(sc.Canvas.Height))
 	}
 	opt := s.compileOptions(t.Dir, t.FPS)
-	opt.Static, opt.StaticDir, opt.Fit = t.Static, t.StaticDir, t.Fit
+	opt.Static, opt.StaticDir, opt.Keep = t.Static, t.StaticDir, t.Keep
 	if !t.Start.IsZero() {
 		opt.Start = t.Start
 	}

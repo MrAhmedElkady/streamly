@@ -45,6 +45,7 @@ SUMMARIES = {
     "GET /iptv-playlists/{id}/channels/{index}/preview/{file}": "Play a channel: index.m3u8 starts a light 360p HLS preview, then its segments",
     "DELETE /iptv-playlists/{id}/channels/{index}/preview": "Stop a channel preview now (frees the IPTV connection)",
     "DELETE /sources/{id}/preview": "Stop a source preview now (frees the IPTV connection)",
+    "GET /sources/{id}/frame": "JPEG: the latest frame of the source from a broadcast using it on this server (about 1 per second)",
     "POST /sources/import": "Create sources from chosen playlist channels (up to 200); probed one at a time",
     "GET /sources/{id}/snapshot": "Current frame of a source as JPEG (studio background)",
     "GET /destination-platforms": "Supported platforms and their ingest URLs",

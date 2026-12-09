@@ -87,6 +87,7 @@ func Api() {
 				r.Middleware(can("sources.view")).Post("sources/{id}/probe", sources.Probe)
 				r.Middleware(can("sources.view")).Get("sources/{id}/preview/{file}", sources.Preview)
 				r.Middleware(can("sources.view")).Delete("sources/{id}/preview", sources.StopPreview)
+				r.Middleware(can("sources.view")).Get("sources/{id}/frame", sources.Frame)
 
 				r.Middleware(can("destinations.view")).Get("destination-platforms", destinations.Platforms)
 				r.Middleware(can("destinations.view")).Get("destinations", destinations.Index)

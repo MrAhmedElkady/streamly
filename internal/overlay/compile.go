@@ -35,9 +35,10 @@ type CompileOptions struct {
 	// StaticDir holds those PNGs (default Dir). Hot updates compile into a
 	// new Dir but keep the PNG paths the running FFmpeg reads.
 	StaticDir string
-	// Fit, when set, are the areas of the running PNGs: a layer whose new
-	// area fits inside keeps the old size, so it can be swapped live.
-	Fit []Rect
+	// Keep lists the segments that had a fixed layer in the running
+	// version: they keep one (transparent if now empty) so the structure,
+	// and so the live graph, stays the same.
+	Keep []int
 }
 
 // Compiled is the FFmpeg side of a scene.
@@ -146,50 +147,100 @@ func (c *compiler) run() (*Compiled, error) {
 	}
 	sort.SliceStable(els, func(i, j int) bool { return els[i].Z < els[j].Z })
 
-	var run []*Element
-	flush := func() error {
-		if len(run) == 0 {
-			return nil
-		}
-		// Elements that don't touch go in separate PNGs, so FFmpeg blends
-		// small pictures, not one mostly transparent picture spanning a
-		// logo in one corner and a lower third in the other.
-		for _, group := range clusters(run) {
-			next, err := c.staticLayer(prev, group)
+	if !c.opt.Static {
+		for i := range els {
+			next, err := c.composite(prev, &els[i], 0, 0, "auto")
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if next != "" {
 				prev = next
 			}
 		}
-		run = nil
-		return nil
-	}
-	for i := range els {
-		el := &els[i]
-		if c.opt.Static && isStatic(el) {
-			run = append(run, el)
-			continue
-		}
-		if err := flush(); err != nil {
-			return nil, err
-		}
-		next, err := c.composite(prev, el, 0, 0, "auto")
-		if err != nil {
-			return nil, err
-		}
-		if next != "" {
-			prev = next
-		}
-	}
-	if err := flush(); err != nil {
+	} else if err := c.staticSegments(&prev, els); err != nil {
 		return nil, err
 	}
 	c.parts = append(c.parts, fmt.Sprintf("[%s]format=yuv420p[vout]", prev))
 	c.out.Graph = strings.Join(c.parts, ";")
 	c.out.Signature = c.signature()
 	return c.out, nil
+}
+
+// staticSegments draws els with fixed elements merged into canvas-sized
+// PNGs. Live elements (clocks, tickers, timed layers) split the stack into
+// segments; a fixed element goes into the lowest segment it can without
+// changing what the viewer sees (order only matters where elements
+// overlap). Usually that is segment 0, so adding, moving or deleting fixed
+// elements never changes the live graph.
+func (c *compiler) staticSegments(prev *string, els []Element) error {
+	var live []*Element
+	seg := make([]int, len(els))
+	for i := range els {
+		el := &els[i]
+		if !isStatic(el) {
+			live = append(live, el)
+			continue
+		}
+		s := 0
+		for j, l := range live {
+			if overlaps(el, l) {
+				s = j + 1
+			}
+		}
+		for j := 0; j < i; j++ {
+			if isStatic(&els[j]) && seg[j] > s && overlaps(el, &els[j]) {
+				s = seg[j]
+			}
+		}
+		seg[i] = s
+	}
+	keep := map[int]bool{}
+	for _, k := range c.opt.Keep {
+		keep[k] = true
+	}
+	for s := 0; s <= len(live); s++ {
+		var run []*Element
+		for i := range els {
+			if isStatic(&els[i]) && seg[i] == s {
+				run = append(run, &els[i])
+			}
+		}
+		if len(run) > 0 || keep[s] {
+			next, err := c.staticLayer(*prev, run, s)
+			if err != nil {
+				return err
+			}
+			*prev = next
+		}
+		if s < len(live) {
+			next, err := c.composite(*prev, live[s], 0, 0, "auto")
+			if err != nil {
+				return err
+			}
+			if next != "" {
+				*prev = next
+			}
+		}
+	}
+	return nil
+}
+
+// overlaps reports whether two elements' areas (rotation included) touch.
+func overlaps(a, b *Element) bool {
+	ax0, ay0, ax1, ay1 := bounds(a)
+	bx0, by0, bx1, by1 := bounds(b)
+	return ax0 < bx1+2 && bx0 < ax1+2 && ay0 < by1+2 && by0 < ay1+2
+}
+
+func bounds(el *Element) (x0, y0, x1, y1 float64) {
+	w, h := el.Width, el.Height
+	if r := math.Mod(el.Rotation, 360); r != 0 {
+		rad := r * math.Pi / 180
+		rw := math.Abs(w*math.Cos(rad)) + math.Abs(h*math.Sin(rad))
+		rh := math.Abs(w*math.Sin(rad)) + math.Abs(h*math.Cos(rad))
+		return el.X - (rw-w)/2, el.Y - (rh-h)/2, el.X + (rw+w)/2, el.Y + (rh+h)/2
+	}
+	return el.X, el.Y, el.X + w, el.Y + h
 }
 
 // composite draws el over prev (offset by ox, oy) and returns the new label.
@@ -211,30 +262,21 @@ func (c *compiler) composite(prev string, el *Element, ox, oy int, format string
 	return next, nil
 }
 
-// staticLayer builds the render graph of a run of fixed elements and puts
-// its PNG on the live graph.
-func (c *compiler) staticLayer(prev string, run []*Element) (string, error) {
-	r, ok := boundsOf(run, c.scene.Canvas.Width, c.scene.Canvas.Height)
-	if !ok {
-		return "", nil // entirely off the canvas
-	}
-	i := len(c.out.Static)
-	if i < len(c.opt.Fit) && c.opt.Fit[i].contains(r) {
-		r = c.opt.Fit[i]
-	} else {
-		// A margin lets a saved nudge or a longer text still fit, so it can
-		// go on air without a restart.
-		r = r.grow(staticMargin(c.scene.Canvas.Height), c.scene.Canvas.Width, c.scene.Canvas.Height)
-	}
-	sl := StaticLayer{Path: filepath.Join(c.opt.StaticDir, fmt.Sprintf("static-%d.png", i)), Rect: r}
+// staticLayer builds the render graph of a segment of fixed elements and
+// puts its PNG on the live graph.
+func (c *compiler) staticLayer(prev string, run []*Element, seg int) (string, error) {
+	r := Rect{W: c.scene.Canvas.Width, H: c.scene.Canvas.Height}
+	sl := StaticLayer{Path: filepath.Join(c.opt.StaticDir, fmt.Sprintf("static-seg%d.png", seg)), Rect: r, Segment: seg}
 
 	// Render graph: the elements on a transparent picture of the layer's size.
 	before := map[string]bool{}
 	for k := range c.out.LiveText {
 		before[k] = true
 	}
-	mainParts, mainInputs := c.parts, c.inputs
-	c.parts, c.inputs, c.inStatic = nil, &sl.Inputs, true
+	// Render graphs number their labels on their own, so the live graph's
+	// labels don't depend on how many fixed elements there are.
+	mainParts, mainInputs, mainN := c.parts, c.inputs, c.n
+	c.parts, c.inputs, c.inStatic, c.n = nil, &sl.Inputs, true, 0
 	base := c.label()
 	c.parts = append(c.parts, fmt.Sprintf("color=c=black@0.0:s=%dx%d:r=1,format=rgba[%s]", r.W, r.H, base))
 	cur := base
@@ -250,7 +292,7 @@ func (c *compiler) staticLayer(prev string, run []*Element) (string, error) {
 	}
 	c.parts = append(c.parts, fmt.Sprintf("[%s]format=rgba[vout]", cur))
 	sl.Graph = strings.Join(c.parts, ";")
-	c.parts, c.inputs, c.inStatic = mainParts, mainInputs, false
+	c.parts, c.inputs, c.inStatic, c.n = mainParts, mainInputs, false, mainN
 	if err != nil {
 		return "", err
 	}

@@ -145,3 +145,15 @@ func (c *SourceController) StopPreview(ctx http.Context) http.Response {
 	services.Previews().StopAndWait(ctx.Request().Route("id"))
 	return api.Data(ctx, http.StatusOK, http.Json{"stopped": true})
 }
+
+// Frame returns the latest frame of a source written by a broadcast that is
+// using it on this server (about one per second), for the Studio when the
+// source can't be opened again (IPTV accounts allow one connection).
+func (c *SourceController) Frame(ctx http.Context) http.Response {
+	b, err := services.Broadcasts().SourceSnapshot(ctx.Request().Route("id"))
+	if err != nil {
+		return fail(ctx, err)
+	}
+	ctx.Response().Header("Cache-Control", "no-store")
+	return ctx.Response().Data(http.StatusOK, "image/jpeg", b)
+}

@@ -1200,6 +1200,46 @@
         }
       }
     },
+    "/sources/{id}/frame": {
+      "get": {
+        "summary": "JPEG: the latest frame of the source from a broadcast using it on this server (about 1 per second)",
+        "tags": [
+          "sources"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-permission": "sources.view",
+        "description": "Requires the `sources.view` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
     "/destination-platforms": {
       "get": {
         "summary": "Supported platforms and their ingest URLs",

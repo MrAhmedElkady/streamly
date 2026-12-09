@@ -76,6 +76,11 @@ type PipelineSpec struct {
 	ExtraInputs []ExtraInput
 	// ProgressFD is the file descriptor for -progress (3 when ExtraFiles[0]).
 	ProgressFD int
+	// Snapshot, when set, is a JPEG the run rewrites once a second with a
+	// small frame of the source (before overlays): the Studio shows it when
+	// the source can't be opened a second time (IPTV accounts allow one
+	// connection). Ignored when video is copied (it would cost a decode).
+	Snapshot string
 }
 
 type ExtraInput struct {
@@ -216,6 +221,14 @@ func BuildArgs(spec PipelineSpec) ([]string, error) {
 		args = append(args, "-f", "tee", strings.Join(slaves, "|"))
 	default:
 		return nil, fmt.Errorf("%w: unknown strategy %q", ErrInvalidSpec, spec.Strategy)
+	}
+	if spec.Snapshot != "" && v.Encoder != "copy" {
+		if !strings.HasPrefix(spec.Snapshot, "/") || strings.ContainsAny(spec.Snapshot, "\x00\n|%") {
+			return nil, fmt.Errorf("%w: invalid snapshot path", ErrInvalidSpec)
+		}
+		args = append(args, "-map", "0:v:0",
+			"-vf", "fps=1,scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2,setsar=1",
+			"-an", "-c:v", "mjpeg", "-q:v", "6", "-f", "image2", "-update", "1", "-atomic_writing", "1", spec.Snapshot)
 	}
 	return args, nil
 }

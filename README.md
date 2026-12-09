@@ -229,6 +229,10 @@ starting one stops a preview of the same account first. A preview or a
 source check while a broadcast uses the account is refused with a message
 saying which broadcast holds it.
 
+If the provider refuses a connection with HTTP 458 (or 456), the account's
+connections are all in use by another player, app or broadcast; the error
+says so.
+
 Links that are plain MPEG-TS streams (common with IPTV panels, for example
 `http://host/USER/PASS/123` with no extension) work as **HLS / HTTP** sources.
 
@@ -255,11 +259,15 @@ picked right away.
 
 **Saving goes on air by itself.** When a running broadcast uses the overlay,
 saving changes to logos, images, shapes, borders, banners, lower thirds and
-text replaces them on air within a few seconds, without a restart. Streamly
-renders those fixed layers into small pictures that FFmpeg re-reads. Adding or
-changing clocks, dates, countdowns, tickers or timed layers, or moving a layer
-far from where it was, still needs a restart: the save tells you so, with a
-**Restart** button.
+text goes on air within a few seconds, without a restart: editing, moving,
+resizing, adding and deleting them all apply live. Streamly renders those
+fixed layers into one picture that FFmpeg re-reads. Only changes to clocks,
+dates, countdowns, tickers or layers with a timeline (appear, disappear,
+fade) need a restart; the save tells you so, with a **Restart** button.
+
+When the Studio's background is an IPTV source that a running broadcast is
+using (the account allows one connection), the Studio shows that
+broadcast's frames, one a second, instead of opening the source again.
 
 The **On air** tab runs a broadcast without leaving the editor: go live, stop
 or restart; watch bitrate, frame rate, speed and each destination; put this

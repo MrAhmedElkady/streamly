@@ -85,6 +85,9 @@ func (c *Classifier) Classify(raw string) LogLine {
 	}
 	line = componentRe.ReplaceAllString(line, "[$1]")
 	line = c.Redact(line)
+	if hint := HTTPHint(line); hint != "" {
+		line += " — " + hint
+	}
 
 	lower := strings.ToLower(line)
 	cat := CatGeneral
@@ -111,4 +114,19 @@ func (c *Classifier) Classify(raw string) LogLine {
 		level = LevelError
 	}
 	return LogLine{Level: level, Category: cat, Message: line}
+}
+
+// HTTPHint explains HTTP errors that FFmpeg reports only as a number.
+// IPTV panels answer 458 (or 456/429) when the account's connection limit
+// is reached: another player or broadcast is using it.
+func HTTPHint(line string) string {
+	switch {
+	case strings.Contains(line, "HTTP error 458"), strings.Contains(line, "HTTP error 456"):
+		return "the IPTV server refused: this account's connections are all in use (another player, app or broadcast is using it)"
+	case strings.Contains(line, "HTTP error 429"):
+		return "the server refused: too many requests or connections"
+	case strings.Contains(line, "Server returned 403"):
+		return "the server refused access (expired account, blocked IP or User-Agent)"
+	}
+	return ""
 }

@@ -60,6 +60,7 @@ type BroadcastService struct {
 
 	shuttingDown atomic.Bool
 	overlays     map[string]*runOverlay // runID → compiled overlay (for live text)
+	snapshots    map[string]runSnapshot // sourceID → frame written by a local run
 	stopReasons  map[string]string      // broadcastID → end reason for the next requested stop
 }
 
@@ -140,7 +141,7 @@ func Broadcasts() *BroadcastService {
 		s := &BroadcastService{
 			p: p, sources: Sources(), dests: Destinations(), audit: NewAuditService(),
 			recovery: map[string]*time.Timer{}, restarting: map[string]bool{},
-			stats: map[string]*statBucket{}, logBudget: map[string]*logBudget{}, overlays: map[string]*runOverlay{},
+			stats: map[string]*statBucket{}, logBudget: map[string]*logBudget{}, overlays: map[string]*runOverlay{}, snapshots: map[string]runSnapshot{},
 			stopReasons: map[string]string{},
 		}
 		engine, err := broadcast.NewEngine(broadcast.Config{
@@ -804,6 +805,16 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 				g.Pipeline.Strategy = ffmpeg.StrategyTee
 			}
 		}
+		if len(spec.Groups) == 0 && (b.ServerID == nil || *b.ServerID == "" || *b.ServerID == s.p.LocalServerID()) {
+			// One frame a second of the source, for the Studio while this
+			// run holds the source's only connection.
+			if p := s.snapshotPath(runID); p != "" {
+				g.Pipeline.Snapshot = p
+				s.mu.Lock()
+				s.snapshots[src.ID] = runSnapshot{runID: runID, path: p}
+				s.mu.Unlock()
+			}
+		}
 		spec.Groups = append(spec.Groups, g)
 	}
 	if len(spec.Groups) == 0 {
@@ -905,8 +916,10 @@ func (s *BroadcastService) ApplyOverlay(ctx context.Context, templateID string) 
 		switch {
 		case o == nil || o.templateID != templateID:
 			res.Reason = "It started with another version of the overlay."
-		case o.signature == "":
+		case o.signature == "" && o.serverID != "" && o.serverID != s.p.LocalServerID():
 			res.Reason = "Broadcasts on a remote server apply overlay changes when they restart."
+		case o.signature == "":
+			res.Reason = "This broadcast was started by an older version of Streamly. Restart it once; after that, saves go on air without a restart."
 		default:
 			if err := s.applyTo(ctx, o); err != nil {
 				res.Reason = err.Error()
@@ -919,23 +932,23 @@ func (s *BroadcastService) ApplyOverlay(ctx context.Context, templateID string) 
 	return out
 }
 
-var errNeedsRestart = errors.New("Clocks, dates, countdowns, tickers or timed layers changed; restart the broadcast to apply them.")
+var errNeedsRestart = errors.New("Clocks, dates, countdowns, tickers or layers with a timeline (appear, disappear, fade) changed; those need a restart. Logos, images, shapes and text never do.")
 
 func (s *BroadcastService) applyTo(ctx context.Context, o *runOverlay) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	rev := o.rev + 1
 	dir := filepath.Join(o.dir, fmt.Sprintf("rev%d", rev))
-	fit := make([]overlay.Rect, len(o.static))
+	keep := make([]int, len(o.static))
 	for i, sl := range o.static {
-		fit[i] = sl.Rect
+		keep[i] = sl.Segment
 	}
 	// Render into the new directory first; swap only if the structure holds.
 	staging := filepath.Join(dir, "static")
 	if err := os.MkdirAll(staging, 0o750); err != nil {
 		return err
 	}
-	c, err := Overlays().CompileFor(ctx, o.templateID, CompileTarget{Dir: dir, StaticDir: staging, FPS: o.fps, Height: o.height, Static: true, Start: o.start, Fit: fit})
+	c, err := Overlays().CompileFor(ctx, o.templateID, CompileTarget{Dir: dir, StaticDir: staging, FPS: o.fps, Height: o.height, Static: true, Start: o.start, Keep: keep})
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return err
@@ -987,21 +1000,16 @@ func (s *BroadcastService) applyTo(ctx context.Context, o *runOverlay) error {
 
 // sameStructure: the new compile only differs in PNG content and texts.
 func sameStructure(o *runOverlay, c *overlay.Compiled) error {
-	if len(c.Static) != len(o.static) {
-		return errLayoutChanged
+	if len(c.Static) != len(o.static) || c.Signature != o.signature {
+		return errNeedsRestart
 	}
 	for i := range c.Static {
-		if c.Static[i].Rect != o.static[i].Rect {
-			return errLayoutChanged
+		if c.Static[i].Segment != o.static[i].Segment {
+			return errNeedsRestart
 		}
-	}
-	if c.Signature != o.signature {
-		return errNeedsRestart
 	}
 	return nil
 }
-
-var errLayoutChanged = errors.New("A layer moved or grew well beyond where it was, or layers were added far apart; restart the broadcast to apply it.")
 
 func (s *BroadcastService) forgetOverlay(runID string) {
 	s.mu.Lock()
@@ -1237,13 +1245,30 @@ func (s *BroadcastService) Stop(id, userID string) error {
 		// The server is gone; close the run. If the agent comes back with
 		// this run still going, it is told to stop it then.
 		s.finishRun(run.ID, id, broadcast.Stopped, "user_stop", "", false, 0, run.Attempt)
+		s.restartIfAsked(id)
 		return nil
 	}
 	if err := runner.Stop(run.ID); errors.Is(err, broadcast.ErrRunNotFound) {
-		// No process on this node (e.g. lost in a restart): close the run directly.
+		// No process on this node (e.g. lost in a restart): close the run
+		// directly. No exit report will come, so a Restart starts it here.
 		s.finishRun(run.ID, id, broadcast.Stopped, "user_stop", "", false, 0, run.Attempt)
+		s.restartIfAsked(id)
 	}
 	return nil
+}
+
+// restartIfAsked starts a broadcast again when Restart asked for it and the
+// stop completed without an exit report.
+func (s *BroadcastService) restartIfAsked(id string) {
+	s.mu.Lock()
+	restart := s.restarting[id]
+	delete(s.restarting, id)
+	s.mu.Unlock()
+	if restart {
+		if _, err := s.Start(id, "manual", ""); err != nil {
+			s.p.Logger.Warn("restart failed", "broadcast_id", id, "error", err)
+		}
+	}
 }
 
 // Restart stops the broadcast and starts it again once FFmpeg has exited.
@@ -1427,9 +1452,51 @@ func (s *BroadcastService) RunExited(r broadcast.ExitReport) {
 
 // finishRun closes a run and decides the broadcast's next state, scheduling a
 // recovery restart when the policy allows it.
+type runSnapshot struct{ runID, path string }
+
+func (s *BroadcastService) snapshotPath(runID string) string {
+	dir := filepath.Join(s.p.MediaRoot, "..", "snapshots")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return ""
+	}
+	abs, err := filepath.Abs(filepath.Join(dir, runID+".jpg"))
+	if err != nil {
+		return ""
+	}
+	return abs
+}
+
+// SourceSnapshot returns the latest frame a running local broadcast wrote
+// of a source (about one per second), if any.
+func (s *BroadcastService) SourceSnapshot(sourceID string) ([]byte, error) {
+	s.mu.Lock()
+	snap, ok := s.snapshots[sourceID]
+	s.mu.Unlock()
+	if !ok {
+		return nil, ErrNotFound
+	}
+	b, err := os.ReadFile(snap.path)
+	if err != nil {
+		return nil, ErrNotFound // not written yet
+	}
+	return b, nil
+}
+
+func (s *BroadcastService) forgetSnapshot(runID string) {
+	s.mu.Lock()
+	for src, snap := range s.snapshots {
+		if snap.runID == runID {
+			delete(s.snapshots, src)
+			_ = os.Remove(snap.path)
+		}
+	}
+	s.mu.Unlock()
+}
+
 func (s *BroadcastService) finishRun(runID, broadcastID string, outcome broadcast.Status, reason, errMsg string,
 	wentLive bool, uptime time.Duration, attempt int) {
 	IPTVGuard().ReleaseID(runID)
+	s.forgetSnapshot(runID)
 	var (
 		next     broadcast.Status
 		delay    time.Duration

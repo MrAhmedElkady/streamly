@@ -111,6 +111,20 @@ func TestStaticLayersLookTheSame(t *testing.T) {
 	again, err := Compile(s2, opts(filepath.Join(dir, "again"), true))
 	require.NoError(t, err)
 	assert.Equal(t, static.Signature, again.Signature)
+
+	// Moving, resizing and adding fixed layers keep it too.
+	for i := range s2.Elements {
+		if s2.Elements[i].Type == TypeText {
+			s2.Elements[i].X += 700
+			s2.Elements[i].Width += 200
+		}
+	}
+	// The Studio puts a new element on top of everything, clocks included.
+	s2.Elements = append(s2.Elements, Element{ID: "new-box", Type: TypeShape, X: 1500, Y: 900, Width: 200, Height: 100, Opacity: 1, Visible: true, Z: 100,
+		Props: props(ShapeProps{Shape: "rect", Fill: "#FF0000", FillOpacity: 1})})
+	movedFixed, err := Compile(s2, opts(filepath.Join(dir, "moved-fixed"), true))
+	require.NoError(t, err)
+	assert.Equal(t, static.Signature, movedFixed.Signature, "fixed layers can move and be added live")
 	for i := range s2.Elements {
 		if s2.Elements[i].Type == TypeClock {
 			s2.Elements[i].X += 10
@@ -138,14 +152,26 @@ func TestScaleScene(t *testing.T) {
 	assert.Equal(t, 1920, s.Canvas.Width, "the original is untouched")
 }
 
-func TestClusters(t *testing.T) {
-	el := func(id string, x, y, w, h float64) *Element { return &Element{ID: id, X: x, Y: y, Width: w, Height: h} }
-	logo := el("logo", 1600, 40, 240, 120)
-	lt := el("lt", 96, 820, 820, 140)
-	ltText := el("lt-text", 120, 840, 600, 60)
-	badge := el("badge", 1500, 60, 80, 40) // touches the logo (gap < 24)
-	got := clusters([]*Element{lt, logo, ltText, badge})
-	require.Len(t, got, 2)
-	assert.Equal(t, []*Element{lt, ltText}, got[0])
-	assert.Equal(t, []*Element{logo, badge}, got[1])
+func TestFixedLayerOverlappingAClockStaysAboveIt(t *testing.T) {
+	dir := t.TempDir()
+	clock := Element{ID: "clock", Type: TypeClock, X: 100, Y: 100, Width: 300, Height: 80, Opacity: 1, Visible: true, Z: 1,
+		Props: props(ClockProps{TextStyle: style("latin", 40), Format: "HH:mm", Timezone: "UTC"})}
+	box := func(id string, x float64, z int) Element {
+		return Element{ID: id, Type: TypeShape, X: x, Y: 100, Width: 100, Height: 80, Opacity: 1, Visible: true, Z: z,
+			Props: props(ShapeProps{Shape: "rect", Fill: "#FF0000", FillOpacity: 1})}
+	}
+	compile := func(els ...Element) *Compiled {
+		d, err := os.MkdirTemp(dir, "c")
+		require.NoError(t, err)
+		c, err := Compile(&Scene{Canvas: Canvas{Width: 1920, Height: 1080}, Elements: els}, CompileOptions{Dir: d, Font: fonts, FPS: 25, Start: time.Unix(0, 0), Static: true,
+			Asset: func(string) (Asset, error) { return Asset{}, nil }})
+		require.NoError(t, err)
+		return c
+	}
+	apart := compile(clock, box("b", 1000, 2))
+	require.Len(t, apart.Static, 1)
+	assert.Equal(t, 0, apart.Static[0].Segment, "not overlapping: drawn under the clock's segment")
+	over := compile(clock, box("b", 150, 2))
+	require.Len(t, over.Static, 1)
+	assert.Equal(t, 1, over.Static[0].Segment, "overlapping: stays above the clock")
 }

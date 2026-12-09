@@ -295,6 +295,11 @@ func (s *PreviewService) reap() {
 
 func cleanFFmpegError(stderr string) string {
 	lines := strings.Split(strings.TrimSpace(stderr), "\n")
+	for _, l := range lines {
+		if hint := ffmpeg.HTTPHint(l); hint != "" {
+			return capitalize(hint) + "."
+		}
+	}
 	for i := len(lines) - 1; i >= 0; i-- {
 		if l := strings.TrimSpace(lines[i]); l != "" {
 			if len(l) > 200 {
