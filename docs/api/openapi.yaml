@@ -797,6 +797,164 @@
         }
       }
     },
+    "/iptv-playlists/{id}/channels/{index}/url": {
+      "get": {
+        "summary": "A channel's full link, for copying (includes the account's credentials)",
+        "tags": [
+          "iptv"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-permission": "sources.manage",
+        "description": "Requires the `sources.manage` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
+    "/iptv-playlists/{id}/channels/{index}/preview/{file}": {
+      "get": {
+        "summary": "Play a channel: index.m3u8 starts a light 360p HLS preview, then its segments",
+        "tags": [
+          "iptv"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-permission": "sources.view",
+        "description": "Requires the `sources.view` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
+    "/iptv-playlists/{id}/channels/{index}/preview": {
+      "delete": {
+        "summary": "Stop a channel preview now (frees the IPTV connection)",
+        "tags": [
+          "iptv"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "x-permission": "sources.view",
+        "description": "Requires the `sources.view` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
     "/iptv-playlists/{id}/refresh": {
       "post": {
         "summary": "Download a URL playlist again; the old copy stays browsable until the new one is ready",
@@ -986,6 +1144,52 @@
           },
           "404": {
             "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
+    "/sources/{id}/preview": {
+      "delete": {
+        "summary": "Stop a source preview now (frees the IPTV connection)",
+        "tags": [
+          "sources"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "x-permission": "sources.view",
+        "description": "Requires the `sources.view` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
           },
           "429": {
             "$ref": "#/components/responses/Error"

@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCan } from '@/features/auth/api'
-import { isActive, useBroadcasts } from '@/features/broadcasts/api'
+import { isActive, useBroadcastAction, useBroadcasts } from '@/features/broadcasts/api'
 import { useImages } from '@/features/media/api'
 import { useSources } from '@/features/sources/api'
 import { ApiError } from '@/lib/api'
@@ -47,10 +47,10 @@ export function StudioEditor() {
       </div>
     )
   }
-  return <Editor templateId={template.id} description={template.description} updatedAt={template.updated_at} />
+  return <Editor templateId={template.id} description={template.description} />
 }
 
-function Editor({ templateId, description, updatedAt }: { templateId: string; description: string; updatedAt: string }) {
+function Editor({ templateId, description }: { templateId: string; description: string }) {
   const scene = useStudio((s) => s.scene)!
   const name = useStudio((s) => s.name)
   const dirty = useStudio((s) => s.dirty)
@@ -79,9 +79,33 @@ function Editor({ templateId, description, updatedAt }: { templateId: string; de
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [])
 
-  const onSave = () =>
+  const restart = useBroadcastAction()
+  const onSave = () => {
+    // A field being edited commits on blur: commit it first, then save what
+    // the store holds (not this render's copy).
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    setTimeout(() => {
+      const st = useStudio.getState()
+      if (st.scene) doSave(st.name, st.scene)
+    }, 0)
+  }
+  const doSave = (name: string, scene: NonNullable<ReturnType<typeof useStudio.getState>['scene']>) =>
     save.mutate({ name: name.trim() || 'Untitled overlay', description, scene }, {
-      onSuccess: () => { markSaved(); toast.success('Overlay saved') },
+      onSuccess: (t) => {
+        markSaved()
+        const live = t.live ?? []
+        useStudio.getState().setLiveApply(live)
+        const applied = live.filter((r) => r.applied)
+        const pending = live.filter((r) => !r.applied)
+        if (!live.length) toast.success('Overlay saved')
+        else if (applied.length) toast.success('Overlay saved and on air', { description: `On air on ${applied.map((r) => r.name).join(', ')} in a few seconds, no restart.` })
+        for (const r of pending) {
+          toast.warning(`${r.name}: restart to apply`, {
+            description: r.reason, duration: 15000,
+            action: { label: 'Restart', onClick: () => restart.mutate({ id: r.broadcast_id, action: 'restart' }, { onSuccess: () => toast.success(`Restarting ${r.name}`), onError: (e) => toast.error(e.message) }) },
+          })
+        }
+      },
       onError: (e) => toast.error(e instanceof ApiError ? (e.fields.scene?.[0] ?? e.fields.name?.[0] ?? e.message) : e.message, { duration: 8000 }),
     })
 
@@ -145,7 +169,7 @@ function Editor({ templateId, description, updatedAt }: { templateId: string; de
             ))}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto" role="tabpanel">
-            {side === 'properties' ? <PropertiesPanel /> : <OnAirPanel templateId={templateId} templateUpdatedAt={updatedAt} />}
+            {side === 'properties' ? <PropertiesPanel /> : <OnAirPanel templateId={templateId} />}
           </div>
         </aside>
       </div>

@@ -58,6 +58,15 @@ export interface OverlayTemplate {
   element_count: number
   updated_at: string
   scene?: Scene
+  /** After a save: what happened in each running broadcast that uses it. */
+  live?: LiveApply[]
+}
+
+export interface LiveApply {
+  broadcast_id: string
+  name: string
+  applied: boolean
+  reason?: string
 }
 
 export const TEXT_TYPES: ElementType[] = ['text', 'clock', 'date', 'countdown', 'ticker', 'scrolling_text', 'banner']

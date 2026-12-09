@@ -142,7 +142,7 @@ func TestCompileGraphShape(t *testing.T) {
 	c, err := Compile(s, CompileOptions{Dir: dir, Font: fonts, Asset: func(string) (Asset, error) { return Asset{}, nil }, FPS: 25})
 	require.NoError(t, err)
 	assert.Equal(t,
-		"[0:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[base];"+
+		"[0:v]fps=25,scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[base];"+
 			"[%EXTRA0%:v]scale=100:50,format=rgba[l1];[l1]colorchannelmixer=aa=0.5[l2];"+
 			`[base][l2]overlay=x=10:y=20:format=auto:eof_action=repeat:enable=between(t\,2.000\,5.000)[l3];[l3]format=yuv420p[vout]`,
 		c.Graph)

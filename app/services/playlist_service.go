@@ -24,6 +24,7 @@ import (
 	"streamly/app/facades"
 	"streamly/app/models"
 	"streamly/app/platform"
+	"streamly/internal/ffmpeg"
 	"streamly/internal/m3u"
 	"streamly/internal/security"
 	"streamly/internal/sqlitedb"
@@ -845,4 +846,54 @@ func (s *PlaylistService) ImportFromPlaylist(ctx context.Context, id string, ind
 		return nil, fieldError("indexes", "None of the chosen channels are in this playlist any more. Reload it.")
 	}
 	return Sources().ImportChannels(ctx, channels, userID)
+}
+
+// Channel returns one channel with its full URL (credentials included).
+func (s *PlaylistService) Channel(ctx context.Context, id string, index int64) (*m3u.Channel, error) {
+	db, err := s.ready(id)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	var ch m3u.Channel
+	err = db.QueryRowContext(ctx, `SELECT name, url, grp, ua, referer FROM channels WHERE idx = ?`, index).
+		Scan(&ch.Name, &ch.URL, &ch.Group, &ch.UserAgent, &ch.Referer)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if ch.UserAgent == "" {
+		if pl, err := s.Find(id); err == nil {
+			ch.UserAgent = pl.UserAgent
+		}
+	}
+	return &ch, nil
+}
+
+// ChannelPreview plays a playlist channel in the panel (through the same
+// light preview as sources), after the egress check a source would get.
+func (s *PlaylistService) ChannelPreview(id string, index int64) PreviewInput {
+	return func(ctx context.Context) (ffmpeg.InputSpec, string, error) {
+		ch, err := s.Channel(ctx, id, index)
+		if err != nil {
+			return ffmpeg.InputSpec{}, "", err
+		}
+		typ := sourceTypeForURL(ch.URL)
+		schemes := schemesByType[typ]
+		u, err := s.p.Policy.CheckURL(ctx, ch.URL, schemes...)
+		if err != nil {
+			if errors.Is(err, security.ErrBlockedAddress) {
+				return ffmpeg.InputSpec{}, "", &ConflictError{Message: "This channel points to a private or local network, which isn't allowed."}
+			}
+			return ffmpeg.InputSpec{}, "", &ConflictError{Message: capitalize(err.Error()) + "."}
+		}
+		in := ffmpeg.InputSpec{Type: ffmpeg.InputType(typ), URL: u.String(), Timeout: 15 * time.Second, Reconnect: true,
+			UserAgent: ch.UserAgent, Referer: ch.Referer, HasAudio: true, HasVideo: true}
+		if typ == "hls" {
+			in.Playlist = isHLSInput(in.URL, nil)
+		}
+		return in, ch.Name, nil
+	}
 }

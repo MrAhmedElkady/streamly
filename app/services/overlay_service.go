@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -214,15 +215,67 @@ func (s *OverlayService) compileOptions(dir string, fps int) overlay.CompileOpti
 
 // Compile validates and compiles a template into dir.
 func (s *OverlayService) Compile(templateID, dir string, fps int) (*overlay.Compiled, error) {
-	t, err := s.Find(templateID)
+	return s.CompileFor(context.Background(), templateID, CompileTarget{Dir: dir, FPS: fps})
+}
+
+// CompileTarget says how a template is compiled for a broadcast.
+type CompileTarget struct {
+	Dir       string
+	StaticDir string // where the fixed-layer PNGs go (default Dir)
+	FPS       int
+	// Height of the output: a taller canvas is composited at this height
+	// directly (0 = canvas size).
+	Height int
+	// Static renders fixed layers into PNGs that can be swapped on air
+	// (local broadcasts only: agents get plain filter graphs).
+	Static bool
+	Start  time.Time
+	Fit    []overlay.Rect
+}
+
+// CompileFor compiles a template and, in Static mode, renders its fixed
+// layers.
+func (s *OverlayService) CompileFor(ctx context.Context, templateID string, t CompileTarget) (*overlay.Compiled, error) {
+	tpl, err := s.Find(templateID)
 	if err != nil {
 		return nil, err
 	}
-	sc := SceneOf(t)
+	sc := SceneOf(tpl)
 	if err := overlay.Validate(sc, s.assetChecker, fontChecker); err != nil {
-		return nil, fmt.Errorf("overlay %q: %w", t.Name, err)
+		return nil, fmt.Errorf("overlay %q: %w", tpl.Name, err)
 	}
-	return overlay.Compile(sc, s.compileOptions(dir, fps))
+	if t.Height > 0 && t.Height < sc.Canvas.Height {
+		sc = overlay.ScaleScene(sc, float64(t.Height)/float64(sc.Canvas.Height))
+	}
+	opt := s.compileOptions(t.Dir, t.FPS)
+	opt.Static, opt.StaticDir, opt.Fit = t.Static, t.StaticDir, t.Fit
+	if !t.Start.IsZero() {
+		opt.Start = t.Start
+	}
+	c, err := overlay.Compile(sc, opt)
+	if err != nil {
+		return nil, err
+	}
+	for _, sl := range c.Static {
+		if err := s.RenderStatic(ctx, sl, sl.Path); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+// RenderStatic renders a fixed layer to dest atomically: a running FFmpeg
+// never reads a half-written PNG.
+func (s *OverlayService) RenderStatic(ctx context.Context, sl overlay.StaticLayer, dest string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	tmp := strings.TrimSuffix(dest, ".png") + ".tmp.png"
+	cmd := exec.CommandContext(ctx, s.p.FFmpegPath, overlay.RenderArgs(sl, tmp)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("render overlay layer: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return os.Rename(tmp, dest)
 }
 
 // Preview renders one frame of a scene over a source (or a test pattern).
@@ -263,6 +316,11 @@ func (s *OverlayService) Preview(ctx context.Context, sc *overlay.Scene, sourceI
 		if err != nil {
 			return nil, &ConflictError{Message: "That source can't be read: " + err.Error()}
 		}
+		release, err := IPTVGuard().Acquire(in.URL, ConnPreview, "snapshot:"+src.ID, src.Name, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 		input = &in
 		proxyEnv, err := s.p.FFmpegEnv()
 		if err != nil {

@@ -311,7 +311,23 @@ func (s *SourceService) Input(src *models.Source) (ffmpeg.InputSpec, error) {
 		return in, err
 	}
 	in.URL = full
+	in.Playlist = isHLSInput(full, src.Probe)
 	return in, nil
+}
+
+// isHLSInput tells an HLS playlist from a plain HTTP stream (IPTV panels
+// often serve MPEG-TS at /USER/PASS/ID with no extension). The probe knows;
+// without one, the URL's extension decides.
+func isHLSInput(raw string, probe *ffmpeg.MediaInfo) bool {
+	if probe != nil && probe.FormatName != "" {
+		return strings.Contains(probe.FormatName, "hls")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	p := strings.ToLower(u.Path)
+	return strings.HasSuffix(p, ".m3u8") || strings.HasSuffix(p, ".m3u") || strings.Contains(strings.ToLower(u.RawQuery), "m3u8")
 }
 
 // ProbeAsync runs ffprobe in the background and publishes the result.
@@ -335,6 +351,15 @@ func (s *SourceService) ProbeNow(ctx context.Context, id string) (*models.Source
 	}
 	in, err := s.Input(src)
 	var info *ffmpeg.MediaInfo
+	if err == nil && src.Type == "hls" {
+		// Never take an IPTV account's only connection from a broadcast or
+		// preview: report it busy and keep the last result.
+		release, gerr := IPTVGuard().Acquire(in.URL, ConnProbe, "probe:"+src.ID, src.Name, nil)
+		if gerr != nil {
+			return nil, gerr
+		}
+		defer release()
+	}
 	if err == nil {
 		var env []string
 		if env, err = s.p.FFmpegEnv(); err == nil {

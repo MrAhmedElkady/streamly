@@ -29,6 +29,15 @@ type CompileOptions struct {
 	// Start is the wall-clock time the stream starts (countdowns).
 	Start time.Time
 	FPS   int
+	// Static renders fixed layers into PNGs (see static.go). The caller
+	// renders them with RenderArgs before starting FFmpeg.
+	Static bool
+	// StaticDir holds those PNGs (default Dir). Hot updates compile into a
+	// new Dir but keep the PNG paths the running FFmpeg reads.
+	StaticDir string
+	// Fit, when set, are the areas of the running PNGs: a layer whose new
+	// area fits inside keeps the old size, so it can be swapped live.
+	Fit []Rect
 }
 
 // Compiled is the FFmpeg side of a scene.
@@ -45,6 +54,12 @@ type Compiled struct {
 	// Files lists every local file the graph references (generated files,
 	// fonts, images), for copying to remote nodes.
 	Files []string
+	// Static are the PNG layers to render before starting (Static mode).
+	Static []StaticLayer
+	// Signature identifies everything in the live graph except the content
+	// of static PNGs and live texts: equal signatures mean a new version of
+	// the scene can replace the running one without restarting FFmpeg.
+	Signature string
 }
 
 // Compile turns a validated scene into a filter graph.
@@ -55,7 +70,10 @@ func Compile(s *Scene, opt CompileOptions) (*Compiled, error) {
 	if err := os.MkdirAll(opt.Dir, 0o750); err != nil {
 		return nil, err
 	}
-	c := &compiler{opt: opt, out: &Compiled{LiveText: map[string]string{}}, scene: s}
+	if opt.StaticDir == "" {
+		opt.StaticDir = opt.Dir
+	}
+	c := &compiler{opt: opt, out: &Compiled{LiveText: map[string]string{}}, scene: s, fixed: map[string]string{}}
 	return c.run()
 }
 
@@ -65,6 +83,12 @@ type compiler struct {
 	out   *Compiled
 	parts []string
 	n     int
+	// inputs of the graph being built (the live graph, or a static render)
+	inputs *[]ffmpeg.ExtraInput
+	// fixed: generated files of the live graph that FFmpeg reads once
+	// (their content is part of the signature)
+	fixed    map[string]string
+	inStatic bool
 }
 
 func (c *compiler) label() string {
@@ -82,9 +106,14 @@ func (c *compiler) addFile(p string) {
 }
 
 func (c *compiler) input(path string, framerate int, loop bool) string {
-	c.addFile(path)
-	c.out.Inputs = append(c.out.Inputs, ffmpeg.ExtraInput{Path: path, Loop: loop, Framerate: framerate})
-	return ffmpeg.InputPlaceholder(len(c.out.Inputs)-1) + ":v"
+	if c.inputs == nil {
+		c.inputs = &c.out.Inputs
+	}
+	if !c.inStatic {
+		c.addFile(path)
+	}
+	*c.inputs = append(*c.inputs, ffmpeg.ExtraInput{Path: path, Loop: loop, Framerate: framerate})
+	return ffmpeg.InputPlaceholder(len(*c.inputs)-1) + ":v"
 }
 
 func (c *compiler) writeFile(name, content string) (string, error) {
@@ -93,14 +122,20 @@ func (c *compiler) writeFile(name, content string) (string, error) {
 		return "", err
 	}
 	c.addFile(p)
+	if !c.inStatic {
+		c.fixed[p] = content
+	}
 	return p, nil
 }
 
 func (c *compiler) run() (*Compiled, error) {
 	cw, ch := c.scene.Canvas.Width, c.scene.Canvas.Height
+	c.inputs = &c.out.Inputs
 	// Fit the source into the canvas; overlays are composited at canvas size
-	// and the output profile scales the result afterwards.
-	c.parts = append(c.parts, fmt.Sprintf("[0:v]scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[base]", cw, ch, cw, ch))
+	// and the output profile scales the result afterwards. The frame rate is
+	// set first, so a 50/60 fps source is not composited at its own rate.
+	c.parts = append(c.parts, fmt.Sprintf("[0:v]fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[base]",
+		c.opt.FPS, cw, ch, cw, ch))
 	prev := "base"
 
 	els := make([]Element, 0, len(c.scene.Elements))
@@ -111,27 +146,157 @@ func (c *compiler) run() (*Compiled, error) {
 	}
 	sort.SliceStable(els, func(i, j int) bool { return els[i].Z < els[j].Z })
 
+	var run []*Element
+	flush := func() error {
+		if len(run) == 0 {
+			return nil
+		}
+		// Elements that don't touch go in separate PNGs, so FFmpeg blends
+		// small pictures, not one mostly transparent picture spanning a
+		// logo in one corner and a lower third in the other.
+		for _, group := range clusters(run) {
+			next, err := c.staticLayer(prev, group)
+			if err != nil {
+				return err
+			}
+			if next != "" {
+				prev = next
+			}
+		}
+		run = nil
+		return nil
+	}
 	for i := range els {
 		el := &els[i]
-		layer, err := c.layer(el)
+		if c.opt.Static && isStatic(el) {
+			run = append(run, el)
+			continue
+		}
+		if err := flush(); err != nil {
+			return nil, err
+		}
+		next, err := c.composite(prev, el, 0, 0, "auto")
 		if err != nil {
 			return nil, err
 		}
-		if layer == "" {
-			continue
+		if next != "" {
+			prev = next
 		}
-		x, y, layer := c.transform(el, layer)
-		next := c.label()
-		ov := fmt.Sprintf("[%s][%s]overlay=x=%d:y=%d:format=auto:eof_action=repeat", prev, layer, x, y)
-		if en := enableExpr(el.Timeline); en != "" {
-			ov += ":enable=" + ffmpeg.FilterValue(en)
-		}
-		c.parts = append(c.parts, ov+"["+next+"]")
-		prev = next
+	}
+	if err := flush(); err != nil {
+		return nil, err
 	}
 	c.parts = append(c.parts, fmt.Sprintf("[%s]format=yuv420p[vout]", prev))
 	c.out.Graph = strings.Join(c.parts, ";")
+	c.out.Signature = c.signature()
 	return c.out, nil
+}
+
+// composite draws el over prev (offset by ox, oy) and returns the new label.
+func (c *compiler) composite(prev string, el *Element, ox, oy int, format string) (string, error) {
+	layer, err := c.layer(el)
+	if err != nil {
+		return "", err
+	}
+	if layer == "" {
+		return "", nil
+	}
+	x, y, layer := c.transform(el, layer)
+	next := c.label()
+	ov := fmt.Sprintf("[%s][%s]overlay=x=%d:y=%d:format=%s:eof_action=repeat", prev, layer, x-ox, y-oy, format)
+	if en := enableExpr(el.Timeline); en != "" {
+		ov += ":enable=" + ffmpeg.FilterValue(en)
+	}
+	c.parts = append(c.parts, ov+"["+next+"]")
+	return next, nil
+}
+
+// staticLayer builds the render graph of a run of fixed elements and puts
+// its PNG on the live graph.
+func (c *compiler) staticLayer(prev string, run []*Element) (string, error) {
+	r, ok := boundsOf(run, c.scene.Canvas.Width, c.scene.Canvas.Height)
+	if !ok {
+		return "", nil // entirely off the canvas
+	}
+	i := len(c.out.Static)
+	if i < len(c.opt.Fit) && c.opt.Fit[i].contains(r) {
+		r = c.opt.Fit[i]
+	} else {
+		// A margin lets a saved nudge or a longer text still fit, so it can
+		// go on air without a restart.
+		r = r.grow(staticMargin(c.scene.Canvas.Height), c.scene.Canvas.Width, c.scene.Canvas.Height)
+	}
+	sl := StaticLayer{Path: filepath.Join(c.opt.StaticDir, fmt.Sprintf("static-%d.png", i)), Rect: r}
+
+	// Render graph: the elements on a transparent picture of the layer's size.
+	before := map[string]bool{}
+	for k := range c.out.LiveText {
+		before[k] = true
+	}
+	mainParts, mainInputs := c.parts, c.inputs
+	c.parts, c.inputs, c.inStatic = nil, &sl.Inputs, true
+	base := c.label()
+	c.parts = append(c.parts, fmt.Sprintf("color=c=black@0.0:s=%dx%d:r=1,format=rgba[%s]", r.W, r.H, base))
+	cur := base
+	var err error
+	for _, el := range run {
+		var next string
+		if next, err = c.composite(cur, el, r.X, r.Y, "rgb"); err != nil {
+			break
+		}
+		if next != "" {
+			cur = next
+		}
+	}
+	c.parts = append(c.parts, fmt.Sprintf("[%s]format=rgba[vout]", cur))
+	sl.Graph = strings.Join(c.parts, ";")
+	c.parts, c.inputs, c.inStatic = mainParts, mainInputs, false
+	if err != nil {
+		return "", err
+	}
+	for k := range c.out.LiveText {
+		if !before[k] {
+			sl.Texts = append(sl.Texts, k)
+		}
+	}
+	sort.Strings(sl.Texts)
+	c.out.Static = append(c.out.Static, sl)
+
+	c.addFile(sl.Path)
+	in := c.input(sl.Path, 2, true)
+	(*c.inputs)[len(*c.inputs)-1].Live = true
+	next := c.label()
+	c.parts = append(c.parts, fmt.Sprintf("[%s][%s]overlay=x=%d:y=%d:format=auto:eof_action=repeat[%s]", prev, in, r.X, r.Y, next))
+	return next, nil
+}
+
+// signature: the live graph with this compile's directory blanked out, and
+// the content of the files FFmpeg reads only once.
+func (c *compiler) signature() string {
+	norm := func(v string) string {
+		v = strings.ReplaceAll(v, filepath.Join(c.opt.StaticDir, "static-"), "@S/static-")
+		return strings.ReplaceAll(v, c.opt.Dir, "@")
+	}
+	var b strings.Builder
+	b.WriteString(norm(c.out.Graph))
+	for _, in := range c.out.Inputs {
+		fmt.Fprintf(&b, "\n%s|%v|%d|%v", norm(in.Path), in.Loop, in.Framerate, in.Live)
+	}
+	live := map[string]bool{}
+	for _, p := range c.out.LiveText {
+		live[p] = true
+	}
+	paths := make([]string, 0, len(c.fixed))
+	for p := range c.fixed {
+		if !live[p] {
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		fmt.Fprintf(&b, "\n%s=%s", norm(p), c.fixed[p])
+	}
+	return b.String()
 }
 
 // transform applies opacity, fades and rotation to a layer and returns the

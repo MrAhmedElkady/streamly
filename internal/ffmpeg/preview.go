@@ -9,7 +9,10 @@ import (
 // BuildPreviewArgs turns a source into a light live HLS stream for the
 // browser (the Studio background): 640x360, letterboxed to 16:9 like the
 // canvas, ~1 s segments, only the last few kept on disk.
-func BuildPreviewArgs(in InputSpec, dir string) ([]string, error) {
+// burst enables -readrate_initial_burst (FFmpeg 7+); without it the preview
+// paces at real time from the first byte, so the first frame comes a little
+// later.
+func BuildPreviewArgs(in InputSpec, dir string, burst bool) ([]string, error) {
 	if !filepath.IsAbs(dir) || strings.ContainsAny(dir, "\x00\n") {
 		return nil, fmt.Errorf("%w: preview directory must be absolute", ErrInvalidSpec)
 	}
@@ -25,7 +28,11 @@ func BuildPreviewArgs(in InputSpec, dir string) ([]string, error) {
 	if in.Type != InputFile && in.Type != InputConcat { // files already use -re
 		for i, a := range ia {
 			if a == "-i" {
-				ia = append(ia[:i:i], append([]string{"-readrate", "1", "-readrate_initial_burst", "4"}, ia[i:]...)...)
+				pace := []string{"-readrate", "1"}
+				if burst {
+					pace = append(pace, "-readrate_initial_burst", "4")
+				}
+				ia = append(ia[:i:i], append(pace, ia[i:]...)...)
 				break
 			}
 		}

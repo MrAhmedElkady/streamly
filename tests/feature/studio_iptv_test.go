@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"streamly/app/facades"
+	"streamly/app/models"
 )
 
 // StudioIPTVSuite covers saving overlays with layers (their JSON props must
@@ -52,7 +53,7 @@ func (s *StudioIPTVSuite) TestOverlayWithLayersSavesAndReloads() {
 	s.Require().Equal(201, code, body)
 	id := body["data"].(map[string]any)["id"].(string)
 
-	shape := map[string]any{"id": "0193a6a0-0000-7000-8000-000000000001", "type": "shape", "name": "Box", "x": 10, "y": 10, "width": 200, "height": 100,
+	shape := map[string]any{"id": models.NewID(), "type": "shape", "name": "Box", "x": 10, "y": 10, "width": 200, "height": 100,
 		"rotation": 0, "opacity": 1, "visible": true, "locked": false, "z": 0, "asset_id": nil, "timeline": nil,
 		"props": map[string]any{"shape": "rect", "fill": "#7A9EF0", "fill_opacity": 1, "stroke": "", "stroke_width": 0, "radius": 8}}
 	scene := map[string]any{"version": 1, "canvas": map[string]any{"width": 1920, "height": 1080}, "elements": []any{shape}}

@@ -59,7 +59,12 @@ func (c *OverlayController) Update(ctx http.Context) http.Response {
 	if err != nil {
 		return fail(ctx, err)
 	}
-	return api.Data(ctx, http.StatusOK, services.TemplateResource(t, true))
+	out := services.TemplateResource(t, true)
+	// Running broadcasts that use it get the new version on air.
+	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+	defer cancel()
+	out["live"] = services.Broadcasts().ApplyOverlay(actx, t.ID)
+	return api.Data(ctx, http.StatusOK, out)
 }
 
 func (c *OverlayController) Destroy(ctx http.Context) http.Response {

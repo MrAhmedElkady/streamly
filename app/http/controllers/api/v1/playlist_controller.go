@@ -2,6 +2,8 @@ package v1
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -114,4 +116,60 @@ func (c *PlaylistController) Import(ctx http.Context) http.Response {
 		return fail(ctx, err)
 	}
 	return api.Data(ctx, http.StatusCreated, http.Json{"results": results})
+}
+
+func channelIndex(ctx http.Context) (int64, bool) {
+	n, err := strconv.ParseInt(ctx.Request().Route("index"), 10, 64)
+	return n, err == nil && n > 0
+}
+
+// ChannelURL returns a channel's full link, for copying (sources.manage:
+// the link carries the account's credentials).
+func (c *PlaylistController) ChannelURL(ctx http.Context) http.Response {
+	idx, ok := channelIndex(ctx)
+	if !ok {
+		return api.Fail(ctx, http.StatusNotFound, api.CodeNotFound, "Not found.")
+	}
+	ch, err := c.svc.Channel(ctx, ctx.Request().Route("id"), idx)
+	if err != nil {
+		return fail(ctx, err)
+	}
+	return api.Data(ctx, http.StatusOK, http.Json{"name": ch.Name, "url": ch.URL, "user_agent": ch.UserAgent, "referer": ch.Referer})
+}
+
+// ChannelPreview plays a channel in the panel: …/preview/index.m3u8 starts
+// a light 360p preview, the segments follow.
+func (c *PlaylistController) ChannelPreview(ctx http.Context) http.Response {
+	id, file := ctx.Request().Route("id"), ctx.Request().Route("file")
+	idx, ok := channelIndex(ctx)
+	if !ok {
+		return api.Fail(ctx, http.StatusNotFound, api.CodeNotFound, "Not found.")
+	}
+	key := fmt.Sprintf("pl-%s-%d", id, idx)
+	ctx.Response().Header("Cache-Control", "no-store")
+	if file == "index.m3u8" {
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		b, err := services.Previews().PlaylistFor(pctx, key, c.svc.ChannelPreview(id, idx))
+		if err != nil {
+			return fail(ctx, err)
+		}
+		return ctx.Response().Data(http.StatusOK, "application/vnd.apple.mpegurl", b)
+	}
+	b, err := services.Previews().Segment(key, file)
+	if err != nil {
+		if errors.Is(err, services.ErrPreviewFile) {
+			return api.Fail(ctx, http.StatusNotFound, api.CodeNotFound, "Not found.")
+		}
+		return fail(ctx, err)
+	}
+	return ctx.Response().Data(http.StatusOK, "video/mp2t", b)
+}
+
+// StopChannelPreview ends a channel preview now (the player closed), which
+// frees the IPTV account's connection.
+func (c *PlaylistController) StopChannelPreview(ctx http.Context) http.Response {
+	idx, _ := channelIndex(ctx)
+	services.Previews().StopAndWait(fmt.Sprintf("pl-%s-%d", ctx.Request().Route("id"), idx))
+	return api.Data(ctx, http.StatusOK, http.Json{"stopped": true})
 }

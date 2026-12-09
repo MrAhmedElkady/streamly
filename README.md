@@ -216,6 +216,22 @@ source with its name and the User-Agent or Referer from the playlist
 time, because many IPTV accounts allow only one connection. **Refresh**
 downloads a link playlist again; the old copy stays browsable meanwhile.
 
+Each channel has **Play** (watch it in the panel, a light 360p preview made
+by the server) and **Copy link** (the full link, for VLC or another player).
+Sources have **Play** too.
+
+**One connection per IPTV account.** IPTV accounts usually allow a single
+connection: a second one is refused or kicks the first off. Streamly counts
+its own connections per account (recognized from the link:
+`/live/USER/PASS/…`, `/USER/PASS/ID` or `?username=`) and stays within
+`STREAMLY_IPTV_MAX_CONNECTIONS` (1 by default). A broadcast always wins:
+starting one stops a preview of the same account first. A preview or a
+source check while a broadcast uses the account is refused with a message
+saying which broadcast holds it.
+
+Links that are plain MPEG-TS streams (common with IPTV panels, for example
+`http://host/USER/PASS/123` with no extension) work as **HLS / HTTP** sources.
+
 Everything on the page is also an API (`/api/v1/iptv-playlists`, see
 `docs/api/openapi.yaml`): groups with counts, and channels page by page with
 `?group=&kind=&search=&page=&per_page=`. Channel links are shown with the
@@ -237,13 +253,25 @@ Image, logo, watermark and background layers have an **Upload image** button
 (or drop a file on the image list); the image goes to the media library and is
 picked right away.
 
+**Saving goes on air by itself.** When a running broadcast uses the overlay,
+saving changes to logos, images, shapes, borders, banners, lower thirds and
+text replaces them on air within a few seconds, without a restart. Streamly
+renders those fixed layers into small pictures that FFmpeg re-reads. Adding or
+changing clocks, dates, countdowns, tickers or timed layers, or moving a layer
+far from where it was, still needs a restart: the save tells you so, with a
+**Restart** button.
+
 The **On air** tab runs a broadcast without leaving the editor: go live, stop
 or restart; watch bitrate, frame rate, speed and each destination; put this
 overlay on the broadcast; change the **quality** (encoding profile) or the
-**source**. Changes to a running broadcast restart it (a few seconds off air).
-After you save the overlay, the tab tells you when the saved version is not on
-air yet and restarts with it in one click. Overlay texts that change live
-(without a restart) are there too.
+**source** (both restart the broadcast, a few seconds off air). Overlay texts
+that change live are there too.
+
+Overlays are light on the CPU: the picture is composited at the output size
+(a 1080p design on a 720p broadcast is drawn at 720p), a 50/60 fps source is
+brought to the output frame rate first, and fixed layers are blended as small
+pre-rendered pictures. On a typical overlay (logo, lower third, text, clock)
+with a 50 fps source, encoding at 720p takes less than half the CPU it did.
 
 ### Telegram and other RTMP destinations
 

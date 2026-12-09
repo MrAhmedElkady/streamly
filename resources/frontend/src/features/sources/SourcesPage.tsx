@@ -1,10 +1,11 @@
-import { ListVideo, MoreHorizontal, Plus, RefreshCw, Waypoints } from 'lucide-react'
+import { ListVideo, MoreHorizontal, Play, Plus, RefreshCw, Waypoints } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { EmptyState } from '@/components/EmptyState'
 import { HealthBadge } from '@/components/HealthBadge'
+import { PlayerDialog } from '@/components/LivePlayer'
 import { Page, PageHeader } from '@/components/PageHeader'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -65,8 +66,10 @@ export function SourcesPage() {
 function SourceTable({ sources, canManage, onEdit }: { sources: Source[]; canManage: boolean; onEdit: (s: Source) => void }) {
   const probe = useProbeSource()
   const del = useDeleteSource()
+  const [playing, setPlaying] = useState<Source | null>(null)
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+      <PlayerDialog title={playing?.name ?? ''} src={playing ? `/api/v1/sources/${playing.id}/preview/index.m3u8` : null} onClose={() => setPlaying(null)} />
       <table className="w-full text-[0.8125rem] sm:min-w-[36rem]">
         <thead>
           <tr className="border-b border-border text-left text-xs text-muted-foreground">
@@ -76,7 +79,7 @@ function SourceTable({ sources, canManage, onEdit }: { sources: Source[]; canMan
             <th className="hidden px-4 py-2.5 font-medium sm:table-cell">Video</th>
             <th className="hidden px-4 py-2.5 font-medium lg:table-cell">Audio</th>
             <th className="hidden px-4 py-2.5 font-medium lg:table-cell">Checked</th>
-            <th className="w-12 px-2" />
+            <th className="w-20 px-2" />
           </tr>
         </thead>
         <tbody>
@@ -111,7 +114,8 @@ function SourceTable({ sources, canManage, onEdit }: { sources: Source[]; canMan
                   {timeAgo(s.last_checked_at)}
                   {s.probe?.bit_rate_kbps ? <span className="block text-xs">{formatBitrate(s.probe.bit_rate_kbps)}</span> : null}
                 </td>
-                <td className="px-2 text-right">
+                <td className="px-2 text-right whitespace-nowrap">
+                  <Button variant="ghost" size="icon-sm" aria-label={`Play ${s.name}`} title="Play" onClick={() => setPlaying(s)}><Play /></Button>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${s.name}`}><MoreHorizontal /></Button>

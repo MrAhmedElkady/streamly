@@ -76,6 +76,9 @@ func Api() {
 				r.Middleware(can("sources.manage")).Post("iptv-playlists", playlists.Store)
 				r.Middleware(can("sources.view")).Get("iptv-playlists/{id}", playlists.Show)
 				r.Middleware(can("sources.view")).Get("iptv-playlists/{id}/channels", playlists.Channels)
+				r.Middleware(can("sources.manage")).Get("iptv-playlists/{id}/channels/{index}/url", playlists.ChannelURL)
+				r.Middleware(can("sources.view")).Get("iptv-playlists/{id}/channels/{index}/preview/{file}", playlists.ChannelPreview)
+				r.Middleware(can("sources.view")).Delete("iptv-playlists/{id}/channels/{index}/preview", playlists.StopChannelPreview)
 				r.Middleware(can("sources.manage")).Post("iptv-playlists/{id}/refresh", playlists.Refresh)
 				r.Middleware(can("sources.manage")).Post("iptv-playlists/{id}/import", playlists.Import)
 				r.Middleware(can("sources.manage")).Delete("iptv-playlists/{id}", playlists.Destroy)
@@ -83,6 +86,7 @@ func Api() {
 				r.Middleware(can("sources.manage")).Delete("sources/{id}", sources.Destroy)
 				r.Middleware(can("sources.view")).Post("sources/{id}/probe", sources.Probe)
 				r.Middleware(can("sources.view")).Get("sources/{id}/preview/{file}", sources.Preview)
+				r.Middleware(can("sources.view")).Delete("sources/{id}/preview", sources.StopPreview)
 
 				r.Middleware(can("destinations.view")).Get("destination-platforms", destinations.Platforms)
 				r.Middleware(can("destinations.view")).Get("destinations", destinations.Index)

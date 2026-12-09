@@ -1,8 +1,9 @@
-import { AlertTriangle, ChevronLeft, ChevronRight, FileUp, Link2, ListVideo, Loader2, Plus, RefreshCw, Search, Trash2, Tv } from 'lucide-react'
+import { AlertTriangle, ChevronLeft, ChevronRight, Copy, FileUp, Play, Link2, ListVideo, Loader2, Plus, RefreshCw, Search, Trash2, Tv } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { EmptyState } from '@/components/EmptyState'
+import { PlayerDialog } from '@/components/LivePlayer'
 import { Page, PageHeader } from '@/components/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -15,10 +16,11 @@ import { Textarea } from '@/components/ui/textarea'
 import { useCan } from '@/features/auth/api'
 import { uploadChunks } from '@/features/media/upload'
 import type { ChannelImportResult } from '@/features/sources/api'
-import { ApiError } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
+import { copyText } from '@/lib/browser'
 import { formatBytes, timeAgo } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { type ChannelKind, type IPTVPlaylist, useAddPlaylist, useChannels, usePlaylist, usePlaylistActions, usePlaylists } from './api'
+import { type ChannelKind, type IPTVPlaylist, type PlaylistChannel, useAddPlaylist, useChannels, usePlaylist, usePlaylistActions, usePlaylists } from './api'
 
 const MAX_IMPORT = 200
 const PER_PAGE = 100
@@ -215,6 +217,16 @@ function Browser({ playlist: p, canManage }: { playlist: IPTVPlaylist; canManage
   const addGroup = () => importChannels.mutate({ id: p.id, group }, { onSuccess: report, onError: (e) => toast.error(e.message) })
 
   const kindTabs = (['live', 'movie', 'series'] as const).filter((k) => (kinds?.[k] ?? 0) > 0)
+  const [playing, setPlaying] = useState<PlaylistChannel | null>(null)
+  const copyLink = async (c: PlaylistChannel) => {
+    try {
+      const r = await api.get<{ url: string }>(`iptv-playlists/${p.id}/channels/${c.index}/url`)
+      await copyText(r.url)
+      toast.success('Link copied', { description: c.name })
+    } catch (e) {
+      toast.error((e as Error).message || 'Could not copy the link')
+    }
+  }
 
   return (
     <div className="space-y-3">
@@ -278,14 +290,18 @@ function Browser({ playlist: p, canManage }: { playlist: IPTVPlaylist; canManage
                 const on = chosen.has(c.index)
                 return (
                   <li key={c.index}>
-                    <label className={cn('flex items-center gap-3 px-3 py-2', canManage && 'cursor-pointer hover:bg-accent/40')}>
-                      {canManage && <Checkbox checked={on} disabled={!on && full} onCheckedChange={(v) => toggle(c.index, c.name, v === true)} aria-label={`Select ${c.name}`} />}
-                      <ChannelLogo src={c.logo} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium">{c.name}</span>
-                        <span className="block truncate text-xs text-muted-foreground">{[c.group, c.kind !== 'live' && KIND_LABEL[c.kind], hostOf(c.display_url)].filter(Boolean).join(' · ')}</span>
-                      </span>
-                    </label>
+                    <div className={cn('group flex items-center gap-3 px-3 py-2', canManage && 'hover:bg-accent/40')}>
+                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+                        {canManage && <Checkbox checked={on} disabled={!on && full} onCheckedChange={(v) => toggle(c.index, c.name, v === true)} aria-label={`Select ${c.name}`} />}
+                        <ChannelLogo src={c.logo} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium">{c.name}</span>
+                          <span className="block truncate text-xs text-muted-foreground">{[c.group, c.kind !== 'live' && KIND_LABEL[c.kind], hostOf(c.display_url)].filter(Boolean).join(' · ')}</span>
+                        </span>
+                      </label>
+                      <Button variant="ghost" size="icon-sm" aria-label={`Play ${c.name}`} title="Play" onClick={() => setPlaying(c)}><Play /></Button>
+                      {canManage && <Button variant="ghost" size="icon-sm" aria-label={`Copy the link of ${c.name}`} title="Copy link" onClick={() => copyLink(c)}><Copy /></Button>}
+                    </div>
                   </li>
                 )
               })}
@@ -294,6 +310,18 @@ function Browser({ playlist: p, canManage }: { playlist: IPTVPlaylist; canManage
           )}
         </div>
       </div>
+
+      <PlayerDialog title={playing?.name ?? ''} src={playing ? `/api/v1/iptv-playlists/${p.id}/channels/${playing.index}/preview/index.m3u8` : null} onClose={() => setPlaying(null)}>
+        {playing && canManage && (
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => copyLink(playing)}><Copy /> Copy link</Button>
+            <Button size="sm" disabled={importChannels.isPending}
+              onClick={() => importChannels.mutate({ id: p.id, indexes: [playing.index] }, { onSuccess: report, onError: (e) => toast.error(e.message) })}>
+              <Plus /> Add as source
+            </Button>
+          </div>
+        )}
+      </PlayerDialog>
 
       {canManage && chosen.size > 0 && (
         <div className="sticky bottom-3 z-10 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-popover px-4 py-2.5 shadow-lg">

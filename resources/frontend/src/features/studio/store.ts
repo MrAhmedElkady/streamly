@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { OverlayElement, Scene } from './types'
+import type { LiveApply, OverlayElement, Scene } from './types'
 
 const HISTORY_LIMIT = 100
 
@@ -14,6 +14,8 @@ interface StudioState {
   playing: boolean
   showSafeArea: boolean
   backgroundSourceId: string | null
+  /** Result of the last save for each running broadcast (broadcast id → result). */
+  liveApply: Record<string, LiveApply>
 
   load: (scene: Scene, name: string) => void
   setName: (name: string) => void
@@ -32,6 +34,7 @@ interface StudioState {
   setPlaying: (p: boolean) => void
   toggleSafeArea: () => void
   setBackgroundSource: (id: string | null) => void
+  setLiveApply: (results: LiveApply[]) => void
 }
 
 function mapElement(s: Scene, id: string, fn: (e: OverlayElement) => OverlayElement): Scene {
@@ -49,6 +52,7 @@ export const useStudio = create<StudioState>()((set, get) => ({
   playing: false,
   showSafeArea: true,
   backgroundSourceId: null,
+  liveApply: {},
 
   load: (scene, name) => set({ scene, name, selectedId: null, past: [], future: [], dirty: false, time: 0, playing: false }),
   setName: (name) => set({ name, dirty: true }),
@@ -91,6 +95,7 @@ export const useStudio = create<StudioState>()((set, get) => ({
   setPlaying: (playing) => set({ playing }),
   toggleSafeArea: () => set((s) => ({ showSafeArea: !s.showSafeArea })),
   setBackgroundSource: (id) => set({ backgroundSourceId: id }),
+  setLiveApply: (results) => set({ liveApply: Object.fromEntries(results.map((r) => [r.broadcast_id, r])) }),
 }))
 
 /** Elements sorted bottom-to-top (render order). */

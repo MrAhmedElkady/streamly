@@ -33,6 +33,10 @@ type InputSpec struct {
 	ForceRealtime bool   // -re; default on for files
 	UserAgent     string // HTTP inputs: User-Agent header
 	Referer       string // HTTP inputs: Referer header
+	// Playlist: an http(s) input that is an HLS playlist, not a plain stream
+	// (MPEG-TS, FLV…). HLS-only options are passed only then; FFmpeg refuses
+	// to open a plain stream given them ("Option live_start_index not found").
+	Playlist bool
 }
 
 type OutputFormat string
@@ -78,6 +82,9 @@ type ExtraInput struct {
 	Path      string
 	Loop      bool // -loop 1 for still images
 	Framerate int  // input frame rate for looped images (0 = FFmpeg default)
+	// Live re-reads the file on every frame, paced at real time, so
+	// replacing it (atomically) changes the picture on air within ~2 s.
+	Live bool `json:"live,omitempty"`
 }
 
 // InputPlaceholder is how a filter graph refers to ExtraInputs[i]; BuildArgs
@@ -135,6 +142,12 @@ func BuildArgs(spec PipelineSpec) ([]string, error) {
 			return nil, fmt.Errorf("%w: invalid extra input path", ErrInvalidSpec)
 		}
 		args = append(args, "-protocol_whitelist", "file")
+		if ex.Live {
+			// The image2 demuxer opens the file for every frame (the png_pipe
+			// demuxer FFmpeg would pick reads it once); -re keeps it from
+			// reading seconds ahead, which would delay changes.
+			args = append(args, "-re", "-thread_queue_size", "4", "-f", "image2")
+		}
 		if ex.Loop {
 			args = append(args, "-loop", "1")
 		}
@@ -226,7 +239,10 @@ func inputArgs(in InputSpec) ([]string, error) {
 			args = append(args, "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "5")
 		}
 		args = append(args, HTTPHeaderArgs(in.UserAgent, in.Referer)...)
-		args = append(args, "-rw_timeout", rw, "-live_start_index", "-3")
+		args = append(args, "-rw_timeout", rw)
+		if in.Playlist {
+			args = append(args, "-live_start_index", "-3")
+		}
 	case InputRTMP:
 		u, err := url.Parse(in.URL)
 		if err != nil || (u.Scheme != "rtmp" && u.Scheme != "rtmps") || u.Host == "" {
@@ -276,6 +292,11 @@ func inputArgs(in InputSpec) ([]string, error) {
 
 func scaleFilter(v VideoProfile) string {
 	var parts []string
+	// Frame rate first: a 50/60 fps source is then scaled at the output
+	// rate, not its own.
+	if v.FPS > 0 {
+		parts = append(parts, "fps="+strconv.Itoa(v.FPS))
+	}
 	if v.Width > 0 && v.Height > 0 {
 		w, h := strconv.Itoa(v.Width), strconv.Itoa(v.Height)
 		// Fit inside the target, keep aspect ratio, letterbox the rest.
@@ -283,9 +304,6 @@ func scaleFilter(v VideoProfile) string {
 			"scale="+w+":"+h+":force_original_aspect_ratio=decrease",
 			"pad="+w+":"+h+":(ow-iw)/2:(oh-ih)/2",
 			"setsar=1")
-	}
-	if v.FPS > 0 {
-		parts = append(parts, "fps="+strconv.Itoa(v.FPS))
 	}
 	return strings.Join(parts, ",")
 }

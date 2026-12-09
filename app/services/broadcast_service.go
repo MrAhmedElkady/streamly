@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -77,6 +78,44 @@ type runOverlay struct {
 	dir         string
 	live        map[string]string // key → text file
 	labels      map[string]string // key → label shown in the UI
+
+	// For applying saved changes on air (local runs compiled in Static mode).
+	mu         sync.Mutex
+	templateID string
+	static     []overlay.StaticLayer
+	signature  string
+	height     int
+	fps        int
+	start      time.Time
+	rev        int
+}
+
+// overlayManifest is runOverlay on disk (live.json), so a run that survives
+// a control-plane restart keeps its live controls.
+type overlayManifest struct {
+	RunID       string                `json:"run_id"`
+	BroadcastID string                `json:"broadcast_id"`
+	ServerID    string                `json:"server_id"`
+	Live        map[string]string     `json:"live"`
+	Labels      map[string]string     `json:"labels"`
+	TemplateID  string                `json:"template_id"`
+	Static      []overlay.StaticLayer `json:"static"`
+	Signature   string                `json:"signature"`
+	Height      int                   `json:"height"`
+	FPS         int                   `json:"fps"`
+	Start       time.Time             `json:"start"`
+	Rev         int                   `json:"rev"`
+}
+
+func (o *runOverlay) manifest() overlayManifest {
+	return overlayManifest{RunID: o.runID, BroadcastID: o.broadcastID, ServerID: o.serverID, Live: o.live, Labels: o.labels,
+		TemplateID: o.templateID, Static: o.static, Signature: o.signature, Height: o.height, FPS: o.fps, Start: o.start, Rev: o.rev}
+}
+
+func (o *runOverlay) save() {
+	if b, err := json.Marshal(o.manifest()); err == nil {
+		_ = atomicWrite(filepath.Join(o.dir, "live.json"), string(b))
+	}
 }
 
 type statBucket struct {
@@ -569,7 +608,15 @@ func (s *BroadcastService) start(id, trigger, userID string, attempt int) (*mode
 	}
 	s.publishStatus(id, string(broadcast.Starting), run)
 
-	spec, err := s.buildSpec(b, src, run.ID)
+	// One connection per IPTV account: this run takes it (previews on the
+	// same account stop); another broadcast on it blocks the start.
+	if full, ferr := s.sources.FullURL(src); ferr == nil {
+		_, err = IPTVGuard().Acquire(full, ConnBroadcast, run.ID, b.Name, nil)
+	}
+	var spec broadcast.RunSpec
+	if err == nil {
+		spec, err = s.buildSpec(b, src, run.ID)
+	}
 	if err == nil {
 		var identity process.Identity
 		identity, err = runner.Start(spec)
@@ -720,15 +767,17 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 			fps = p.Video.FPS
 		}
 		dir := s.overlayRunDir(runID)
-		var err error
-		if compiled, err = Overlays().Compile(*b.OverlayTemplateID, dir, fps); err != nil {
-			return broadcast.RunSpec{}, err
-		}
 		srv := ""
 		if b.ServerID != nil {
 			srv = *b.ServerID
 		}
-		s.rememberOverlay(runID, b.ID, srv, dir, *b.OverlayTemplateID, compiled)
+		local := srv == "" || srv == s.p.LocalServerID()
+		target := CompileTarget{Dir: dir, FPS: fps, Height: maxHeight, Static: local, Start: time.Now()}
+		var err error
+		if compiled, err = Overlays().CompileFor(context.Background(), *b.OverlayTemplateID, target); err != nil {
+			return broadcast.RunSpec{}, err
+		}
+		s.rememberOverlay(runID, b.ID, srv, dir, *b.OverlayTemplateID, compiled, target)
 	}
 	for _, pid := range order {
 		prof, ok := byID[pid]
@@ -777,7 +826,7 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 	return spec, nil
 }
 
-func (s *BroadcastService) rememberOverlay(runID, broadcastID, serverID, dir, templateID string, c *overlay.Compiled) {
+func (s *BroadcastService) overlayLabels(templateID string, live map[string]string) map[string]string {
 	labels := map[string]string{}
 	if t, err := Overlays().Find(templateID); err == nil {
 		names := map[string]string{}
@@ -787,7 +836,7 @@ func (s *BroadcastService) rememberOverlay(runID, broadcastID, serverID, dir, te
 				names[e.ID] = strings.ReplaceAll(e.Type, "_", " ")
 			}
 		}
-		for key := range c.LiveText {
+		for key := range live {
 			id, part, _ := strings.Cut(key, ":")
 			labels[key] = names[id]
 			if part != "" {
@@ -795,12 +844,16 @@ func (s *BroadcastService) rememberOverlay(runID, broadcastID, serverID, dir, te
 			}
 		}
 	}
-	o := &runOverlay{runID: runID, broadcastID: broadcastID, serverID: serverID, dir: dir, live: c.LiveText, labels: labels}
-	// Persist the editable texts so a run that survives a control-plane
-	// restart on an agent keeps its live text controls.
-	if b, err := json.Marshal(map[string]any{"run_id": runID, "broadcast_id": broadcastID, "server_id": serverID, "live": c.LiveText, "labels": labels}); err == nil {
-		_ = os.WriteFile(filepath.Join(dir, "live.json"), b, 0o640)
+	return labels
+}
+
+func (s *BroadcastService) rememberOverlay(runID, broadcastID, serverID, dir, templateID string, c *overlay.Compiled, t CompileTarget) {
+	o := &runOverlay{runID: runID, broadcastID: broadcastID, serverID: serverID, dir: dir, live: c.LiveText,
+		labels: s.overlayLabels(templateID, c.LiveText), templateID: templateID, height: t.Height, fps: t.FPS, start: t.Start}
+	if t.Static {
+		o.static, o.signature = c.Static, c.Signature
 	}
+	o.save()
 	s.mu.Lock()
 	s.overlays[runID] = o
 	s.mu.Unlock()
@@ -817,20 +870,138 @@ func (s *BroadcastService) restoreOverlay(broadcastID string) *runOverlay {
 	if err != nil {
 		return nil
 	}
-	var m struct {
-		ServerID string            `json:"server_id"`
-		Live     map[string]string `json:"live"`
-		Labels   map[string]string `json:"labels"`
-	}
+	var m overlayManifest
 	if json.Unmarshal(b, &m) != nil {
 		return nil
 	}
-	o := &runOverlay{runID: run.ID, broadcastID: broadcastID, serverID: m.ServerID, dir: dir, live: m.Live, labels: m.Labels}
+	o := &runOverlay{runID: run.ID, broadcastID: broadcastID, serverID: m.ServerID, dir: dir, live: m.Live, labels: m.Labels,
+		templateID: m.TemplateID, static: m.Static, signature: m.Signature, height: m.Height, fps: m.FPS, start: m.Start, rev: m.Rev}
 	s.mu.Lock()
 	s.overlays[run.ID] = o
 	s.mu.Unlock()
 	return o
 }
+
+// LiveApply reports what happened to one running broadcast when its overlay
+// was saved.
+type LiveApply struct {
+	BroadcastID string `json:"broadcast_id"`
+	Name        string `json:"name"`
+	Applied     bool   `json:"applied"`
+	Reason      string `json:"reason,omitempty"` // why a restart is needed
+}
+
+// ApplyOverlay puts a saved overlay on air in every running broadcast that
+// uses it, without restarting FFmpeg, when only fixed layers and texts
+// changed: their PNGs and text files are replaced and FFmpeg picks them up
+// within about two seconds. Other changes need a restart, reported back.
+func (s *BroadcastService) ApplyOverlay(ctx context.Context, templateID string) []LiveApply {
+	var ids []string
+	_ = facades.Orm().Query().Raw(`SELECT id FROM broadcasts WHERE overlay_template_id = ? AND status IN ('starting', 'live', 'reconnecting')`, templateID).Pluck("id", &ids)
+	out := []LiveApply{}
+	for _, id := range ids {
+		res := LiveApply{BroadcastID: id, Name: s.name(id)}
+		o := s.activeOverlay(id)
+		switch {
+		case o == nil || o.templateID != templateID:
+			res.Reason = "It started with another version of the overlay."
+		case o.signature == "":
+			res.Reason = "Broadcasts on a remote server apply overlay changes when they restart."
+		default:
+			if err := s.applyTo(ctx, o); err != nil {
+				res.Reason = err.Error()
+			} else {
+				res.Applied = true
+			}
+		}
+		out = append(out, res)
+	}
+	return out
+}
+
+var errNeedsRestart = errors.New("Clocks, dates, countdowns, tickers or timed layers changed; restart the broadcast to apply them.")
+
+func (s *BroadcastService) applyTo(ctx context.Context, o *runOverlay) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	rev := o.rev + 1
+	dir := filepath.Join(o.dir, fmt.Sprintf("rev%d", rev))
+	fit := make([]overlay.Rect, len(o.static))
+	for i, sl := range o.static {
+		fit[i] = sl.Rect
+	}
+	// Render into the new directory first; swap only if the structure holds.
+	staging := filepath.Join(dir, "static")
+	if err := os.MkdirAll(staging, 0o750); err != nil {
+		return err
+	}
+	c, err := Overlays().CompileFor(ctx, o.templateID, CompileTarget{Dir: dir, StaticDir: staging, FPS: o.fps, Height: o.height, Static: true, Start: o.start, Fit: fit})
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return err
+	}
+	if err := sameStructure(o, c); err != nil {
+		_ = os.RemoveAll(dir)
+		return err
+	}
+	// Texts of live layers (tickers): write them where FFmpeg reads them.
+	inStatic := map[string]bool{}
+	for _, sl := range c.Static {
+		for _, k := range sl.Texts {
+			inStatic[k] = true
+		}
+	}
+	live := map[string]string{}
+	for key, path := range c.LiveText {
+		if inStatic[key] {
+			live[key] = path // re-rendered from the new directory from now on
+			continue
+		}
+		old, ok := o.live[key]
+		if !ok {
+			_ = os.RemoveAll(dir)
+			return errNeedsRestart
+		}
+		text, _ := os.ReadFile(path)
+		if err := atomicWrite(old, string(text)); err != nil {
+			return err
+		}
+		live[key] = old
+	}
+	// Swap the PNGs.
+	for i, sl := range c.Static {
+		if err := os.Rename(sl.Path, o.static[i].Path); err != nil {
+			return err
+		}
+		c.Static[i].Path = o.static[i].Path
+	}
+	if o.rev > 0 {
+		_ = os.RemoveAll(filepath.Join(o.dir, fmt.Sprintf("rev%d", o.rev)))
+	}
+	o.rev, o.static, o.live = rev, c.Static, live
+	o.labels = s.overlayLabels(o.templateID, live)
+	o.save()
+	s.p.Logger.Info("overlay applied on air", "broadcast_id", o.broadcastID, "run_id", o.runID, "rev", rev)
+	return nil
+}
+
+// sameStructure: the new compile only differs in PNG content and texts.
+func sameStructure(o *runOverlay, c *overlay.Compiled) error {
+	if len(c.Static) != len(o.static) {
+		return errLayoutChanged
+	}
+	for i := range c.Static {
+		if c.Static[i].Rect != o.static[i].Rect {
+			return errLayoutChanged
+		}
+	}
+	if c.Signature != o.signature {
+		return errNeedsRestart
+	}
+	return nil
+}
+
+var errLayoutChanged = errors.New("A layer moved or grew well beyond where it was, or layers were added far apart; restart the broadcast to apply it.")
 
 func (s *BroadcastService) forgetOverlay(runID string) {
 	s.mu.Lock()
@@ -934,6 +1105,17 @@ func (s *BroadcastService) SetLiveText(broadcastID, key, text, userID string) er
 	if err := atomicWrite(path, text); err != nil {
 		return err
 	}
+	// Texts inside a fixed layer are part of its PNG: render it again.
+	o.mu.Lock()
+	for _, sl := range o.static {
+		if slices.Contains(sl.Texts, key) {
+			if err := Overlays().RenderStatic(context.Background(), sl, sl.Path); err != nil {
+				o.mu.Unlock()
+				return err
+			}
+		}
+	}
+	o.mu.Unlock()
 	if o.serverID != "" && o.serverID != s.p.LocalServerID() {
 		r, err := RunnerFor(o.serverID)
 		if err != nil {
@@ -1247,6 +1429,7 @@ func (s *BroadcastService) RunExited(r broadcast.ExitReport) {
 // recovery restart when the policy allows it.
 func (s *BroadcastService) finishRun(runID, broadcastID string, outcome broadcast.Status, reason, errMsg string,
 	wentLive bool, uptime time.Duration, attempt int) {
+	IPTVGuard().ReleaseID(runID)
 	var (
 		next     broadcast.Status
 		delay    time.Duration

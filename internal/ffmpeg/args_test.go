@@ -37,7 +37,7 @@ func TestBuildArgsSingleOutput(t *testing.T) {
 	assert.Contains(t, joined, "-reconnect 1")
 	assert.Contains(t, joined, "-c:v libx264 -preset veryfast -profile:v high -tune zerolatency -b:v 4500k")
 	assert.Contains(t, joined, "-g 60 -keyint_min 60 -sc_threshold 0")
-	assert.Contains(t, joined, "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30")
+	assert.Contains(t, joined, "fps=30,scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1")
 	assert.Equal(t, "rtmp://live.example.com/app/KEY123", args[len(args)-1])
 	assert.Equal(t, "flv", args[indexOf(args, "-f")+1])
 	assert.Less(t, indexOf(args, "-rw_timeout"), indexOf(args, "-i"), "input options must precede -i")
@@ -147,4 +147,20 @@ func TestBuildArgsHTTPHeaders(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, -1, indexOf(none, "-user_agent"))
 	assert.Equal(t, -1, indexOf(none, "-referer"))
+}
+
+func TestHLSOnlyOptionsOnlyForPlaylists(t *testing.T) {
+	base := InputSpec{Type: InputHLS, URL: "http://iptv.example.com/user/pass/1836254", HasVideo: true, HasAudio: true}
+	plain, err := inputArgs(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(plain, " "), "live_start_index") {
+		t.Fatalf("plain stream got an HLS option: %v", plain)
+	}
+	base.Playlist = true
+	hls, _ := inputArgs(base)
+	if !strings.Contains(strings.Join(hls, " "), "-live_start_index -3") {
+		t.Fatalf("playlist lost live_start_index: %v", hls)
+	}
 }

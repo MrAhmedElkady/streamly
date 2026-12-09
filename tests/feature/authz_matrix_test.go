@@ -137,11 +137,13 @@ func (s *AuthzMatrixSuite) TestViewerCannotChangeAnything() {
 	cookies = login.Cookies()
 
 	allowedForViewer := map[string]bool{
-		"POST /api/v1/auth/logout":             true,
-		"POST /api/v1/auth/login":              true, // the test itself just used it
-		"POST /api/v1/notifications/{id}/read": true,
-		"POST /api/v1/sources/{id}/probe":      true, // re-checking a source is a read
-		"POST /api/v1/overlay-preview":         true, // renders, changes nothing
+		"POST /api/v1/auth/logout":                                    true,
+		"POST /api/v1/auth/login":                                     true, // the test itself just used it
+		"POST /api/v1/notifications/{id}/read":                        true,
+		"POST /api/v1/sources/{id}/probe":                             true, // re-checking a source is a read
+		"POST /api/v1/overlay-preview":                                true, // renders, changes nothing
+		"DELETE /api/v1/sources/{id}/preview":                         true, // closes the viewer's own player
+		"DELETE /api/v1/iptv-playlists/{id}/channels/{index}/preview": true,
 	}
 	adminOnlyReads := map[string]bool{
 		"GET /api/v1/notification-channels": true,

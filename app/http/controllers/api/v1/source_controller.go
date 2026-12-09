@@ -139,3 +139,9 @@ func (c *SourceController) Preview(ctx http.Context) http.Response {
 	}
 	return ctx.Response().Data(http.StatusOK, "video/mp2t", b)
 }
+
+// StopPreview ends a source preview now (the player closed).
+func (c *SourceController) StopPreview(ctx http.Context) http.Response {
+	services.Previews().StopAndWait(ctx.Request().Route("id"))
+	return api.Data(ctx, http.StatusOK, http.Json{"stopped": true})
+}

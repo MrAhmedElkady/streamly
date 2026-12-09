@@ -212,8 +212,8 @@ func sourceTypeForURL(raw string) string {
 // and decodes a single stream (see internal/hls). On any problem the input is
 // left as it was: this only ever makes the input lighter.
 func (s *SourceService) PinHLSVariant(ctx context.Context, in *ffmpeg.InputSpec, maxHeight int) {
-	if in.Type != ffmpeg.InputHLS {
-		return
+	if in.Type != ffmpeg.InputHLS || !in.Playlist {
+		return // a plain stream: fetching it would only cost a connection
 	}
 	u, err := url.Parse(in.URL)
 	if err != nil {

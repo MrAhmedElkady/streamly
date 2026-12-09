@@ -35,7 +35,7 @@ function useAdjust(id: string) {
 }
 
 /** Studio → On air: run a broadcast and change what it airs without leaving the editor. */
-export function OnAirPanel({ templateId, templateUpdatedAt }: { templateId: string; templateUpdatedAt: string }) {
+export function OnAirPanel({ templateId }: { templateId: string }) {
   const { data: list, isPending } = useBroadcasts()
   const storageKey = `studio.onair.${templateId}`
   const [picked, setPicked] = useState<string>(() => localStorage.getItem(storageKey) ?? '')
@@ -70,12 +70,12 @@ export function OnAirPanel({ templateId, templateUpdatedAt }: { templateId: stri
           ))}
         </select>
       </Section>
-      {selectedId && <Controls key={selectedId} id={selectedId} templateId={templateId} templateUpdatedAt={templateUpdatedAt} />}
+      {selectedId && <Controls key={selectedId} id={selectedId} templateId={templateId} />}
     </div>
   )
 }
 
-function Controls({ id, templateId, templateUpdatedAt }: { id: string; templateId: string; templateUpdatedAt: string }) {
+function Controls({ id, templateId }: { id: string; templateId: string }) {
   const { data: b } = useBroadcast(id)
   const profiles = useEncodingProfiles()
   const sources = useSources()
@@ -84,6 +84,7 @@ function Controls({ id, templateId, templateUpdatedAt }: { id: string; templateI
   const canControl = useCan('broadcasts.control')
   const dirty = useStudio((s) => s.dirty)
   const bgSource = useStudio((s) => s.backgroundSourceId)
+  const liveApply = useStudio((s) => s.liveApply)
   const progress = useLive((s) => s.progress[id])
   const now = useNow()
 
@@ -99,7 +100,10 @@ function Controls({ id, templateId, templateUpdatedAt }: { id: string; templateI
   const run = b.current_run
   const liveFor = run?.live_at ? Math.max(0, Math.floor((now - (timeMs(run.live_at) ?? now)) / 1000)) : 0
   // The overlay is compiled when FFmpeg starts, so saves after that need a restart.
-  const stale = active && usesThis && !!run && (timeMs(templateUpdatedAt) ?? 0) > (timeMs(run.started_at) ?? 0)
+  // Saves go on air by themselves; only a change that needs a restart (and
+  // saves made while it was off) leave the broadcast behind.
+  const lastApply = liveApply[id]
+  const stale = active && usesThis && !!run && (lastApply ? !lastApply.applied : false)
   const changed = profile !== b.encoding_profile_id || source !== primary
 
   const send = (body: AdjustBody, done: string) =>
@@ -145,10 +149,11 @@ function Controls({ id, templateId, templateUpdatedAt }: { id: string; templateI
         {usesThis ? (
           <>
             <p className="flex items-center gap-2 text-xs text-status-live"><Layers className="size-3.5" /> This overlay is on this broadcast.</p>
-            {dirty && <p className="text-xs text-status-warn">Save your changes, then restart to put them on air.</p>}
+            {dirty && active && <p className="text-xs text-muted-foreground">Save to put your changes on air. Logos, images, shapes and text change live, without a restart.</p>}
+            {lastApply?.applied && !dirty && <p className="text-xs text-muted-foreground">Your last save is on air.</p>}
             {stale && !dirty && (
               <div className="space-y-2 rounded-md border border-status-warn/40 bg-status-warn/10 p-2.5 text-xs">
-                <p>Your saved changes are not on air yet.</p>
+                <p>Your last save is not on air yet. {lastApply?.reason}</p>
                 {canControl && (
                   <Button size="sm" variant="outline" disabled={restart.isPending}
                     onClick={() => restart.mutate({ id, action: 'restart' }, { onSuccess: () => toast.success('Restarting with the new overlay'), onError: (e) => toast.error(e.message) })}>

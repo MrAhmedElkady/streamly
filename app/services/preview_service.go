@@ -76,10 +76,31 @@ func Previews() *PreviewService {
 	return previewSvc
 }
 
+// PreviewInput resolves what a preview plays, and its name for messages.
+type PreviewInput func(ctx context.Context) (ffmpeg.InputSpec, string, error)
+
+// SourcePreviewInput previews a saved source.
+func SourcePreviewInput(sourceID string) PreviewInput {
+	return func(ctx context.Context) (ffmpeg.InputSpec, string, error) {
+		src, err := Sources().Find(sourceID)
+		if err != nil {
+			return ffmpeg.InputSpec{}, "", err
+		}
+		in, err := Sources().Input(src)
+		return in, src.Name, err
+	}
+}
+
 // Playlist makes sure the preview of a source runs and returns its live
 // playlist once the first segments exist.
 func (s *PreviewService) Playlist(ctx context.Context, sourceID string) ([]byte, error) {
-	proc, err := s.ensure(ctx, sourceID)
+	return s.PlaylistFor(ctx, sourceID, SourcePreviewInput(sourceID))
+}
+
+// PlaylistFor is Playlist for any input; key names the preview (its
+// segments are served under it).
+func (s *PreviewService) PlaylistFor(ctx context.Context, sourceID string, resolve PreviewInput) ([]byte, error) {
+	proc, err := s.ensure(ctx, sourceID, resolve)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +147,7 @@ func (s *PreviewService) Segment(sourceID, name string) ([]byte, error) {
 	return b, nil
 }
 
-func (s *PreviewService) ensure(ctx context.Context, sourceID string) (*previewProc, error) {
+func (s *PreviewService) ensure(ctx context.Context, sourceID string, resolve PreviewInput) (*previewProc, error) {
 	s.mu.Lock()
 	if proc := s.live[sourceID]; proc != nil {
 		s.mu.Unlock()
@@ -135,14 +156,21 @@ func (s *PreviewService) ensure(ctx context.Context, sourceID string) (*previewP
 	}
 	s.mu.Unlock()
 
-	src, err := Sources().Find(sourceID)
+	in, name, err := resolve(ctx)
 	if err != nil {
 		return nil, err
 	}
-	in, err := Sources().Input(src)
+	// IPTV accounts allow few connections; a running broadcast has priority.
+	release, err := IPTVGuard().Acquire(in.URL, ConnPreview, "preview:"+sourceID, name, func() { s.StopAndWait(sourceID) })
 	if err != nil {
 		return nil, err
 	}
+	started := false
+	defer func() {
+		if !started {
+			release()
+		}
+	}()
 	Sources().PinHLSVariant(ctx, &in, 360)
 	env, err := s.p.FFmpegEnv()
 	if err != nil {
@@ -153,7 +181,8 @@ func (s *PreviewService) ensure(ctx context.Context, sourceID string) (*previewP
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, err
 	}
-	args, err := ffmpeg.BuildPreviewArgs(in, dir)
+	caps := s.p.Capabilities()
+	args, err := ffmpeg.BuildPreviewArgs(in, dir, caps == nil || caps.AtLeast(7))
 	if err != nil {
 		return nil, err
 	}
@@ -177,8 +206,10 @@ func (s *PreviewService) ensure(ctx context.Context, sourceID string) (*previewP
 	}
 	proc := &previewProc{cmd: cmd, started: time.Now(), dir: dir, done: make(chan struct{}), stderr: stderr, last: time.Now()}
 	s.live[sourceID] = proc
+	started = true
 	go func() {
 		_ = cmd.Wait()
+		release()
 		close(proc.done)
 		s.mu.Lock()
 		if s.live[sourceID] == proc {
@@ -232,6 +263,21 @@ func (s *PreviewService) Stop(sourceID string) {
 	s.mu.Lock()
 	s.stopLocked(sourceID)
 	s.mu.Unlock()
+}
+
+// StopAndWait stops a preview and waits (up to 5 s) until its connection is
+// closed, so whoever takes over the IPTV account isn't refused.
+func (s *PreviewService) StopAndWait(sourceID string) {
+	s.mu.Lock()
+	proc := s.live[sourceID]
+	s.stopLocked(sourceID)
+	s.mu.Unlock()
+	if proc != nil {
+		select {
+		case <-proc.done:
+		case <-time.After(5 * time.Second):
+		}
+	}
 }
 
 func (s *PreviewService) reap() {

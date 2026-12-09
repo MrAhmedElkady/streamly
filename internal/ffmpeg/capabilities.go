@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -35,6 +36,21 @@ func (c *Capabilities) HasEncoder(name string) bool {
 		}
 	}
 	return false
+}
+
+// AtLeast reports whether FFmpeg's major version is at least major. Git
+// builds ("N-…") and versions it cannot read count as new.
+func (c *Capabilities) AtLeast(major int) bool {
+	v := strings.TrimPrefix(c.Version, "n")
+	end := strings.IndexFunc(v, func(r rune) bool { return r < '0' || r > '9' })
+	if end == 0 {
+		return true
+	}
+	if end > 0 {
+		v = v[:end]
+	}
+	n, err := strconv.Atoi(v)
+	return err != nil || n >= major
 }
 
 func (c *Capabilities) SupportsRTMPS() bool { return c.Protocols["rtmps"] && c.Protocols["tls"] }
