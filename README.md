@@ -303,7 +303,28 @@ The bell menu always shows them.
 
 Email uses the server's `MAIL_*` settings. Telegram needs a bot token from
 @BotFather and a chat id, or nothing but the chat id when the server runs
-the Streamly bot (`STREAMLY_TELEGRAM_BOT_TOKEN`).
+the Streamly bot (below). Linking your chat to the bot creates this channel
+for you.
+
+### Telegram bot
+
+One bot serves everyone on the server. The owner creates it with @BotFather
+(`/newbot`) and pastes its token in **Settings → Telegram** (or sets
+`STREAMLY_TELEGRAM_BOT_TOKEN`). Each person then presses **Link Telegram**
+there and opens the bot (or sends it `/start CODE`); the one-time code lasts
+15 minutes.
+
+In the chat:
+
+- `/status` shows what's on air; `/broadcasts` lists every broadcast. Tap one
+  to see its status, source and destinations, and to **Start**, **Stop**
+  (asks first) or **Restart** it.
+- `/plan` shows the plan, expiry and usage; `/unlink` disconnects the chat.
+- Alerts chosen in Settings → Notifications arrive in the same chat.
+
+The bot acts as the linked user: it shows only their account's broadcasts
+and lets them do only what their role allows. It answers in private chats
+only, and works with long polling, so the server needs no public address.
 
 ### Remote control API
 

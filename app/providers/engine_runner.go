@@ -55,6 +55,8 @@ func (r *EngineRunner) Run() error {
 		}
 	}()
 
+	go services.RunTelegramBot(r.ctx)
+
 	go func() {
 		reconcile := time.NewTicker(30 * time.Second)
 		heartbeat := time.NewTicker(5 * time.Second)

@@ -89,6 +89,10 @@ SUMMARIES = {
     "POST /schedules": "Create a schedule",
     "PUT /schedules/{id}": "Update a schedule",
     "DELETE /schedules/{id}": "Delete a schedule",
+    "GET /telegram": "The Streamly bot (set up? @name) and your linked Telegram chats",
+    "PUT /telegram/bot": "Set the Streamly bot's token from @BotFather (checked with Telegram), or remove it with an empty token",
+    "POST /telegram/link": "A one-time code (15 minutes) and t.me link that links a Telegram chat to your account",
+    "DELETE /telegram/links/{id}": "Unlink one of your Telegram chats",
     "GET /api-tokens": "Your API tokens (never the secrets)",
     "POST /api-tokens": "Create an API token; the response holds the secret, shown only this once",
     "DELETE /api-tokens/{id}": "Revoke an API token now",
@@ -151,6 +155,7 @@ BODIES = {
     "POST /accounts": "AccountInput", "PUT /accounts/{id}": "AccountInput",
     "POST /plans": "PlanInput", "PUT /plans/{id}": "PlanInput",
     "POST /api-tokens": "TokenInput",
+    "PUT /telegram/bot": "BotToken",
 }
 
 CONFLICTS = {"POST /broadcasts/{id}/start", "POST /broadcasts/{id}/restart", "DELETE /broadcasts/{id}",
@@ -175,6 +180,8 @@ COMPONENTS = {
             "fields": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}, "description": "Per-field messages (validation_failed)."},
             "request_id": {"type": "string"}}}}},
         "Data": {"type": "object", "required": ["data"], "properties": {"data": {}}},
+        "BotToken": {"type": "object", "required": ["token"], "properties": {
+            "token": {"type": "string", "writeOnly": True, "description": "From @BotFather; empty removes the bot"}}},
         "TokenInput": {"type": "object", "required": ["name"], "properties": {
             "name": {"type": "string", "maxLength": 80},
             "scope": {"type": "string", "enum": ["full", "read", "control", "custom"], "description": "full: everything you can do; read: view only; control: view and start/stop broadcasts; custom: the abilities listed"},

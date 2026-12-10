@@ -36,6 +36,7 @@ func Api() {
 	agents := v1.NewAgentController()
 	accounts := v1.NewAccountsController()
 	tokens := v1.NewTokenController()
+	tg := v1.NewTelegramController()
 
 	router := routeFacade()
 	metrics := v1.NewMetricsController()
@@ -66,6 +67,10 @@ func Api() {
 				r.Post("auth/logout", auth.Logout)
 				r.Get("system/info", system.Info)
 				r.Get("account", accounts.Mine)
+				r.Middleware(can("notifications.manage")).Get("telegram", tg.Show)
+				r.Middleware(can("settings.manage")).Put("telegram/bot", tg.SetBot)
+				r.Middleware(can("notifications.manage")).Post("telegram/link", tg.Link)
+				r.Middleware(can("notifications.manage")).Delete("telegram/links/{id}", tg.Unlink)
 				r.Middleware(can("api_tokens.manage")).Get("api-tokens", tokens.Index)
 				r.Middleware(can("api_tokens.manage")).Post("api-tokens", tokens.Store)
 				r.Middleware(can("api_tokens.manage")).Delete("api-tokens/{id}", tokens.Destroy)

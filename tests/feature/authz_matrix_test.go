@@ -149,6 +149,8 @@ func (s *AuthzMatrixSuite) TestViewerCannotChangeAnything() {
 		"PUT /api/v1/notification-channels/{id}":       true,
 		"DELETE /api/v1/notification-channels/{id}":    true,
 		"POST /api/v1/notification-channels/{id}/test": true,
+		"POST /api/v1/telegram/link":                   true, // links the viewer's own chat
+		"DELETE /api/v1/telegram/links/{id}":           true,
 	}
 	adminOnlyReads := map[string]bool{
 		"GET /api/v1/accounts": true,
