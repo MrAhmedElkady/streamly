@@ -124,7 +124,7 @@ func (c *OperationsController) Schedules(ctx http.Context) http.Response {
 	var list []models.BroadcastSchedule
 	q := facades.Orm().Query().Order("next_run_at")
 	if acc := account(ctx); !acc.All {
-		q = q.Where("broadcast_id IN (SELECT id FROM broadcasts WHERE owner_id = ?)", acc.UserID)
+		q = q.Where("broadcast_id IN (SELECT id FROM broadcasts WHERE owner_id = ?)", acc.Tenant())
 	}
 	if b := ctx.Request().Query("broadcast_id"); b != "" {
 		q = q.Where("broadcast_id", b)

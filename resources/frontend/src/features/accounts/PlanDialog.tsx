@@ -16,6 +16,7 @@ const LIMITS: { key: keyof PlanPayload; label: string; unit: string }[] = [
   { key: 'max_broadcasts', label: 'Saved broadcasts', unit: '' },
   { key: 'max_sources', label: 'Sources', unit: '' },
   { key: 'max_destinations', label: 'Destinations', unit: '' },
+  { key: 'max_members', label: 'Team members', unit: '' },
   { key: 'max_storage_mb', label: 'Media storage', unit: 'MB' },
   { key: 'max_height', label: 'Highest quality', unit: 'p' },
   { key: 'max_bitrate_kbps', label: 'Highest video bitrate', unit: 'kb/s' },
@@ -23,7 +24,7 @@ const LIMITS: { key: keyof PlanPayload; label: string; unit: string }[] = [
 ]
 
 const EMPTY: PlanPayload = {
-  name: '', description: '', max_live_broadcasts: 1, max_broadcasts: 0, max_sources: 0, max_destinations: 0,
+  name: '', description: '', max_live_broadcasts: 1, max_broadcasts: 0, max_members: 0, max_sources: 0, max_destinations: 0,
   max_storage_mb: 0, max_height: 1080, max_bitrate_kbps: 0, duration_days: 30,
 }
 

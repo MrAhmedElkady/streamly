@@ -15,5 +15,6 @@ func Migrations() []schema.Migration {
 		&migrations.M20261211000001APITokenPrefix{},
 		&migrations.M20261211000002PersonalNotificationChannels{},
 		&migrations.M20261211000003CreateTelegramLinks{},
+		&migrations.M20261211000004CreateTeams{},
 	}
 }

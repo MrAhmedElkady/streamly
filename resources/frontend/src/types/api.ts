@@ -32,6 +32,7 @@ export interface Plan {
   description: string
   max_live_broadcasts: number
   max_broadcasts: number
+  max_members: number
   max_sources: number
   max_destinations: number
   max_storage_mb: number
@@ -46,6 +47,7 @@ export interface Usage {
   sources: number
   destinations: number
   storage_bytes: number
+  members: number
 }
 
 export interface MyAccount {
@@ -55,9 +57,14 @@ export interface MyAccount {
   expires_at: string | null
   expired: boolean
   usage: Usage
+  /** The account (team) the user belongs to: the holder's user id. */
+  tenant_id: string
+  account_name: string
+  /** The user holds the account (not a member of someone else's team). */
+  is_holder: boolean
 }
 
-export type AccountRole = 'customer' | 'admin' | 'operator' | 'viewer' | 'owner'
+export type AccountRole = 'customer' | 'admin' | 'operator' | 'viewer' | 'owner' | 'team_operator' | 'team_viewer'
 
 export interface AccountRow {
   user: User & {
@@ -70,6 +77,7 @@ export interface AccountRow {
   }
   role: AccountRole
   usage: Usage
+  team_of: string
 }
 
 export interface SystemInfo {

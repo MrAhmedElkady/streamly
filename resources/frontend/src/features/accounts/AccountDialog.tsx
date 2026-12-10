@@ -14,13 +14,13 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { ApiError } from '@/lib/api'
 import type { AccountRole, AccountRow } from '@/types/api'
-import { ROLES, usePlans, useSaveAccount } from './api'
+import { ROLES, roleLabel, usePlans, useSaveAccount } from './api'
 
 const schema = z.object({
   name: z.string().trim().max(120),
   email: z.string().trim().email('Enter a valid email address.'),
   password: z.string(),
-  role: z.enum(['customer', 'admin', 'operator', 'viewer', 'owner']),
+  role: z.enum(['customer', 'admin', 'operator', 'viewer', 'owner', 'team_operator', 'team_viewer']),
   plan_id: z.string(),
   expires_at: z.string(),
   disabled: z.boolean(),
@@ -110,7 +110,10 @@ export function AccountDialog({ open, onOpenChange, account }: {
             <Controller control={form.control} name="role" render={({ field }) => (
               <Select value={field.value} onValueChange={(v) => field.onChange(v as AccountRole)}>
                 <SelectTrigger id="acc-role" className="w-full"><SelectValue /></SelectTrigger>
-                <SelectContent>{ROLES.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}</SelectContent>
+                <SelectContent>
+                  {ROLES.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}
+                  {account?.role.startsWith('team_') && <SelectItem value={account.role}>{roleLabel(account.role)}</SelectItem>}
+                </SelectContent>
               </Select>
             )} />
             <p className="text-xs text-muted-foreground">{ROLES.find((r) => r.value === role)?.hint}</p>

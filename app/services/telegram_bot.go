@@ -324,6 +324,9 @@ func loadBotUser(chatID int64) (*botUser, string) {
 	if u.IsDisabled() {
 		return nil, "This Streamly account is disabled."
 	}
+	if msg := AccountClosed(u.ID); msg != "" {
+		return nil, msg
+	}
 	perms, err := NewAuthzService().Permissions(u.ID)
 	if err != nil {
 		return nil, "Streamly couldn't load your permissions. Try again in a moment."

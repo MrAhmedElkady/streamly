@@ -108,7 +108,7 @@ func (s *SourceService) normalize(ctx context.Context, in SourceInput, src *mode
 		rel, _ := filepath.Rel(s.p.MediaRoot, abs)
 		if acc := in.Account; acc.UserID != "" && !acc.All {
 			var n int64
-			_ = facades.Orm().Query().Raw(`SELECT count(*) FROM media_assets WHERE storage_path = ? AND owner_id = ? AND deleted_at IS NULL`, rel, acc.UserID).Scan(&n)
+			_ = facades.Orm().Query().Raw(`SELECT count(*) FROM media_assets WHERE storage_path = ? AND owner_id = ? AND deleted_at IS NULL`, rel, acc.Tenant()).Scan(&n)
 			if n == 0 {
 				return fieldError("file_path", "That file doesn't exist in your media library.")
 			}
@@ -212,7 +212,7 @@ func (s *SourceService) create(ctx context.Context, in SourceInput, userID strin
 	if err := CheckCreate(userID, "sources", 1); err != nil {
 		return nil, err
 	}
-	src := &models.Source{Model: models.Model{ID: models.NewID()}, HealthStatus: "unknown", CreatedBy: &userID, OwnerID: optional(userID)}
+	src := &models.Source{Model: models.Model{ID: models.NewID()}, HealthStatus: "unknown", CreatedBy: &userID, OwnerID: OwnerFor(userID)}
 	if err := s.normalize(ctx, in, src); err != nil {
 		return nil, err
 	}

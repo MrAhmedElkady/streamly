@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCan, useSession } from '@/features/auth/api'
 import { BroadcastDefaultsSettings, GeneralSettings, ImportExportSettings, NotificationSettings, ServerSettings } from './sections'
 import { ApiTokens } from './ApiTokens'
+import { TeamSettings } from './TeamSettings'
 import { TelegramSettings } from './TelegramSettings'
 import { UpdateSettings } from './UpdateSettings'
 import { parseTime } from '@/lib/format'
@@ -20,6 +21,7 @@ export function SettingsPage() {
   const canManage = useCan('settings.manage')
   const canTokens = useCan('api_tokens.manage')
   const canNotify = useCan('notifications.manage')
+  const canTeam = useCan('team.manage')
   return (
     <>
       <PageHeader title="Settings" description="Appearance is saved in this browser; everything else applies to the whole installation." />
@@ -34,6 +36,7 @@ export function SettingsPage() {
             <TabsTrigger value="transfer">Import and export</TabsTrigger>
             {canManage && <TabsTrigger value="server">Server</TabsTrigger>}
             {canUpdate && <TabsTrigger value="updates">Updates</TabsTrigger>}
+            {canTeam && <TabsTrigger value="team">Team</TabsTrigger>}
             {canTokens && <TabsTrigger value="tokens">API tokens</TabsTrigger>}
             <TabsTrigger value="account">Account</TabsTrigger>
           </TabsList>
@@ -45,6 +48,7 @@ export function SettingsPage() {
           <TabsContent value="transfer"><ImportExportSettings /></TabsContent>
           {canManage && <TabsContent value="server"><ServerSettings /></TabsContent>}
           {canUpdate && <TabsContent value="updates"><UpdateSettings /></TabsContent>}
+          {canTeam && <TabsContent value="team"><TeamSettings /></TabsContent>}
           {canTokens && <TabsContent value="tokens"><ApiTokens /></TabsContent>}
           <TabsContent value="account"><AccountSettings /></TabsContent>
         </Tabs>

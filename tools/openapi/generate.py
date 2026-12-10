@@ -89,6 +89,10 @@ SUMMARIES = {
     "POST /schedules": "Create a schedule",
     "PUT /schedules/{id}": "Update a schedule",
     "DELETE /schedules/{id}": "Delete a schedule",
+    "GET /team": "Members of your account's team with their roles; meta has the roles you may give, the plan and usage",
+    "POST /team": "Add a team member (name, email, password, role from meta.roles); they share the account's data within their role",
+    "PUT /team/{id}": "Change a member's role, name, email, password (empty keeps it) or disabled",
+    "DELETE /team/{id}": "Remove a member: they can't sign in, their tokens and Telegram links end",
     "GET /telegram": "The Streamly bot (set up? @name) and your linked Telegram chats",
     "PUT /telegram/bot": "Set the Streamly bot's token from @BotFather (checked with Telegram), or remove it with an empty token",
     "POST /telegram/link": "A one-time code (15 minutes) and t.me link that links a Telegram chat to your account",
@@ -156,6 +160,7 @@ BODIES = {
     "POST /plans": "PlanInput", "PUT /plans/{id}": "PlanInput",
     "POST /api-tokens": "TokenInput",
     "PUT /telegram/bot": "BotToken",
+    "POST /team": "AccountInput", "PUT /team/{id}": "AccountInput",
 }
 
 CONFLICTS = {"POST /broadcasts/{id}/start", "POST /broadcasts/{id}/restart", "DELETE /broadcasts/{id}",

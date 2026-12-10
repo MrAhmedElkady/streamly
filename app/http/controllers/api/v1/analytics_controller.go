@@ -53,7 +53,7 @@ func (c *AnalyticsController) Summary(ctx http.Context) http.Response {
 	// runs limits broadcast_runs (alias r or none) to the account's broadcasts.
 	own, ownArgs := "", []any{}
 	if !acc.All {
-		own, ownArgs = " AND broadcast_id IN (SELECT id FROM broadcasts WHERE owner_id = ?)", []any{acc.UserID}
+		own, ownArgs = " AND broadcast_id IN (SELECT id FROM broadcasts WHERE owner_id = ?)", []any{acc.Tenant()}
 	}
 	with := func(args ...any) []any { return append(args, ownArgs...) }
 	var totals struct {

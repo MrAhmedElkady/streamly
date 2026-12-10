@@ -173,8 +173,8 @@ func channelGets(channelOwner *string, allAccounts bool, eventOwner *string) boo
 	if channelOwner == nil {
 		return true // a channel from before accounts (no owner): system-wide
 	}
-	if eventOwner != nil && *eventOwner == *channelOwner {
-		return true
+	if eventOwner != nil && *eventOwner == TenantOf(*channelOwner) {
+		return true // the channel's user is on the team of the event's account
 	}
 	if !allAccounts {
 		return false
@@ -307,7 +307,7 @@ func (s *NotificationService) SaveChannel(acc Account, id string, in ChannelInpu
 		}
 		in.Type = ch.Type
 	} else {
-		ch = models.NotificationChannel{Model: models.Model{ID: models.NewID()}, Type: in.Type, Enabled: true, OwnerID: acc.Owner()}
+		ch = models.NotificationChannel{Model: models.Model{ID: models.NewID()}, Type: in.Type, Enabled: true, OwnerID: optional(acc.UserID)}
 		if len(in.Config) == 0 {
 			return nil, fieldError("config", "Configure the channel.")
 		}

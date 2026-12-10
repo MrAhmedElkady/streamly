@@ -11,6 +11,10 @@ const (
 	// RoleCustomer is a sub-account: it sees and runs only its own sources,
 	// destinations, broadcasts and media, within its plan's limits.
 	RoleCustomer = "customer"
+	// Team roles inside a customer account (the customer role is the
+	// account's manager).
+	RoleTeamOperator = "team_operator"
+	RoleTeamViewer   = "team_viewer"
 )
 
 // AllAccounts lets staff see and manage every account's data. Without it a
@@ -47,6 +51,7 @@ var Permissions = []Permission{
 	{"audit.view", "View the audit log"},
 	{"api_tokens.manage", "Manage own API tokens"},
 	{"notifications.manage", "Set up your own email, Telegram and webhook alerts"},
+	{"team.manage", "Add and remove members of your account's team"},
 	{AllAccounts, "See and manage every account's sources, destinations, broadcasts and media"},
 }
 
@@ -63,7 +68,7 @@ var Roles = []Role{
 		"sources.view", "sources.manage", "destinations.view", "destinations.manage",
 		"media.view", "media.manage", "overlays.view", "overlays.manage",
 		"schedules.manage", "servers.view", "servers.manage", "analytics.view",
-		"settings.manage", "audit.view", "api_tokens.manage", "notifications.manage", AllAccounts,
+		"settings.manage", "audit.view", "api_tokens.manage", "notifications.manage", "team.manage", AllAccounts,
 	}},
 	{RoleOperator, "Runs broadcasts and edits content, no infrastructure or settings", []string{
 		"broadcasts.view", "broadcasts.manage", "broadcasts.control",
@@ -79,7 +84,17 @@ var Roles = []Role{
 		"broadcasts.view", "broadcasts.manage", "broadcasts.control",
 		"sources.view", "sources.manage", "destinations.view", "destinations.manage",
 		"media.view", "media.manage", "overlays.view", "overlays.manage",
+		"schedules.manage", "analytics.view", "api_tokens.manage", "notifications.manage", "team.manage",
+	}},
+	{RoleTeamOperator, "Team member: runs and edits the account's broadcasts", []string{
+		"broadcasts.view", "broadcasts.manage", "broadcasts.control",
+		"sources.view", "sources.manage", "destinations.view",
+		"media.view", "media.manage", "overlays.view", "overlays.manage",
 		"schedules.manage", "analytics.view", "api_tokens.manage", "notifications.manage",
+	}},
+	{RoleTeamViewer, "Team member: sees the account's broadcasts, changes nothing", []string{
+		"broadcasts.view", "sources.view", "destinations.view", "media.view",
+		"overlays.view", "analytics.view", "notifications.manage",
 	}},
 }
 

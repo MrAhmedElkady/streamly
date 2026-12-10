@@ -367,6 +367,16 @@ their plan, expiry and usage on the overview and in Settings → Account.
 
 Existing data belongs to account #1 after upgrading.
 
+**Teams.** Every account can have a team. In **Settings → Team** the account
+holder (or a manager) adds people with their own email and password and a
+role: **Manager** (everything in the account, including the team),
+**Operator** (runs and edits broadcasts, sources and media) or **Viewer**
+(watches only). Members share the account's data and plan; the plan can cap
+the team size. Each member sets up their own alerts (Notifications,
+Telegram) and API tokens, so everyone who turns alerts on gets them.
+Account #1's team uses the staff roles (admin, operator, viewer). Disabling
+or deleting an account signs its whole team out.
+
 ### Telegram and other RTMP destinations
 
 `End of file` from an RTMP server means it closed the connection. For

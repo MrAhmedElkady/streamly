@@ -17,6 +17,7 @@ type User struct {
 	PlanID      *string          `json:"plan_id"`
 	ExpiresAt   *carbon.DateTime `json:"expires_at"`
 	CreatedBy   *string          `json:"created_by"`
+	AccountID   *string          `json:"account_id"` // the account (team) the user belongs to
 	Notes       string           `json:"notes"`
 	Plan        *Plan            `gorm:"foreignKey:PlanID" json:"plan,omitempty"`
 	Roles       []*Role          `gorm:"many2many:user_roles" json:"roles,omitempty"`
@@ -39,6 +40,7 @@ type Plan struct {
 	Description       string `json:"description"`
 	MaxLiveBroadcasts int    `json:"max_live_broadcasts"`
 	MaxBroadcasts     int    `json:"max_broadcasts"`
+	MaxMembers        int    `json:"max_members"`
 	MaxSources        int    `json:"max_sources"`
 	MaxDestinations   int    `json:"max_destinations"`
 	MaxStorageMB      int    `gorm:"column:max_storage_mb" json:"max_storage_mb"`

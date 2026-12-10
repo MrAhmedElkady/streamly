@@ -117,7 +117,7 @@ func (s *OverlayService) Create(in TemplateInput, userID string) (*models.Overla
 		return nil, err
 	}
 	t := &models.OverlayTemplate{Model: models.Model{ID: models.NewID()}, Name: in.Name, Description: in.Description,
-		Canvas: in.Scene.Canvas, SchemaVersion: overlay.SchemaVersion, CreatedBy: &userID, OwnerID: optional(userID)}
+		Canvas: in.Scene.Canvas, SchemaVersion: overlay.SchemaVersion, CreatedBy: &userID, OwnerID: OwnerFor(userID)}
 	err := facades.Orm().Transaction(func(tx orm.Query) error {
 		if err := tx.Create(t); err != nil {
 			return err

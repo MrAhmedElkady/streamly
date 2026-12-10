@@ -30,6 +30,11 @@ func Authenticate() http.Middleware {
 			api.Abort(ctx, http.StatusUnauthorized, api.CodeUnauthorized, "This account is disabled.")
 			return
 		}
+		if msg := services.AccountClosed(user.ID); msg != "" {
+			_ = facades.Auth(ctx).Logout()
+			api.Abort(ctx, http.StatusUnauthorized, api.CodeUnauthorized, msg)
+			return
+		}
 		perms, err := services.NewAuthzService().Permissions(user.ID)
 		if err != nil {
 			api.Abort(ctx, http.StatusInternalServerError, api.CodeInternal, "Could not load permissions.")

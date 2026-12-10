@@ -20,6 +20,7 @@ type PlanInput struct {
 	Description       string `json:"description"`
 	MaxLiveBroadcasts int    `json:"max_live_broadcasts"`
 	MaxBroadcasts     int    `json:"max_broadcasts"`
+	MaxMembers        int    `json:"max_members"`
 	MaxSources        int    `json:"max_sources"`
 	MaxDestinations   int    `json:"max_destinations"`
 	MaxStorageMB      int    `json:"max_storage_mb"`
@@ -38,7 +39,7 @@ func (in *PlanInput) validate() error {
 	}
 	for field, v := range map[string]int{"max_live_broadcasts": in.MaxLiveBroadcasts, "max_broadcasts": in.MaxBroadcasts,
 		"max_sources": in.MaxSources, "max_destinations": in.MaxDestinations, "max_storage_mb": in.MaxStorageMB,
-		"max_height": in.MaxHeight, "max_bitrate_kbps": in.MaxBitrateKbps, "duration_days": in.DurationDays} {
+		"max_height": in.MaxHeight, "max_bitrate_kbps": in.MaxBitrateKbps, "duration_days": in.DurationDays, "max_members": in.MaxMembers} {
 		if v < 0 || v > 10_000_000 {
 			return fieldError(field, "Enter 0 (unlimited) or a positive number.")
 		}
@@ -67,6 +68,7 @@ func SavePlan(id string, in PlanInput) (*models.Plan, error) {
 	p.Name, p.Description = in.Name, in.Description
 	p.MaxLiveBroadcasts, p.MaxBroadcasts, p.MaxSources, p.MaxDestinations = in.MaxLiveBroadcasts, in.MaxBroadcasts, in.MaxSources, in.MaxDestinations
 	p.MaxStorageMB, p.MaxHeight, p.MaxBitrateKbps, p.DurationDays = in.MaxStorageMB, in.MaxHeight, in.MaxBitrateKbps, in.DurationDays
+	p.MaxMembers = in.MaxMembers
 	var err error
 	if id == "" {
 		err = facades.Orm().Query().Create(p)
@@ -102,6 +104,7 @@ type Usage struct {
 	Sources        int64 `json:"sources"`
 	Destinations   int64 `json:"destinations"`
 	StorageBytes   int64 `json:"storage_bytes"`
+	Members        int64 `json:"members"` // team members besides the account holder
 }
 
 func UsageOf(userID string) Usage {
@@ -113,14 +116,17 @@ func UsageOf(userID string) Usage {
 	_ = q.Raw(`SELECT count(*) FROM sources WHERE owner_id = ? AND deleted_at IS NULL`, userID).Scan(&u.Sources)
 	_ = q.Raw(`SELECT count(*) FROM destinations WHERE owner_id = ? AND deleted_at IS NULL`, userID).Scan(&u.Destinations)
 	_ = q.Raw(`SELECT COALESCE(sum(size_bytes), 0) FROM media_assets WHERE owner_id = ? AND deleted_at IS NULL`, userID).Scan(&u.StorageBytes)
+	_ = q.Raw(`SELECT count(*) FROM users WHERE account_id = ? AND id <> ? AND deleted_at IS NULL`, userID, userID).Scan(&u.Members)
 	return u
 }
 
-// limitsFor returns the plan that limits userID, or nil when nothing does.
+// limitsFor returns the account holder and plan that limit userID's
+// account (the team's), or nil when nothing does.
 func limitsFor(userID string) (*models.User, *models.Plan) {
 	if userID == "" {
 		return nil, nil
 	}
+	userID = TenantOf(userID)
 	var user models.User
 	if err := facades.Orm().Query().With("Plan").Where("id", userID).First(&user); err != nil || user.ID == "" {
 		return nil, nil
@@ -138,7 +144,7 @@ func CheckCreate(userID, kind string, adding int) error {
 	if plan == nil {
 		return nil
 	}
-	u := UsageOf(userID)
+	u := UsageOf(TenantOf(userID))
 	limit, used, label := 0, int64(0), kind
 	switch kind {
 	case "sources":
@@ -147,6 +153,8 @@ func CheckCreate(userID, kind string, adding int) error {
 		limit, used = plan.MaxDestinations, u.Destinations
 	case "broadcasts":
 		limit, used = plan.MaxBroadcasts, u.Broadcasts
+	case "members":
+		limit, used, label = plan.MaxMembers, u.Members, "team members"
 	}
 	if limit > 0 && used+int64(adding) > int64(limit) {
 		return &ConflictError{Message: fmt.Sprintf("Your plan allows %d %s and you have %d. Delete some or ask for a bigger plan.", limit, label, used)}
@@ -160,7 +168,7 @@ func CheckStorage(userID string, adding int64) error {
 	if plan == nil || plan.MaxStorageMB <= 0 {
 		return nil
 	}
-	used := UsageOf(userID).StorageBytes
+	used := UsageOf(TenantOf(userID)).StorageBytes
 	limit := int64(plan.MaxStorageMB) << 20
 	if used+adding > limit {
 		return &ConflictError{Message: fmt.Sprintf("This upload needs %s but your plan has %s free of %s. Delete some media or ask for more space.",

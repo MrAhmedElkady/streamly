@@ -15,8 +15,40 @@ import (
 // everyone else sees only rows whose owner_id is theirs. The zero value is
 // the system (scheduler, recovery): it sees everything.
 type Account struct {
-	UserID string
-	All    bool
+	UserID string // who acts
+	// TenantID is the account (team) whose data this is: the account
+	// holder's user id. Empty = UserID (a one-person account).
+	TenantID string
+	All      bool
+}
+
+// Tenant is the account whose rows this account sees and creates.
+func (a Account) Tenant() string {
+	if a.TenantID != "" {
+		return a.TenantID
+	}
+	return a.UserID
+}
+
+var tenantCache sync.Map // user id → account id
+
+// TenantOf returns the account (team) a user belongs to: the account
+// holder's user id, which is the user's own id for an account holder.
+func TenantOf(userID string) string {
+	if userID == "" {
+		return ""
+	}
+	if v, ok := tenantCache.Load(userID); ok {
+		return v.(string)
+	}
+	var row struct{ AccountID *string }
+	_ = facades.Orm().Query().Raw(`SELECT account_id FROM users WHERE id = ?`, userID).Scan(&row)
+	t := userID
+	if row.AccountID != nil && *row.AccountID != "" {
+		t = *row.AccountID
+	}
+	tenantCache.Store(userID, t)
+	return t
 }
 
 // SystemAccount is used by background work that is not tied to a user.
@@ -24,7 +56,7 @@ var SystemAccount = Account{All: true}
 
 // AccountFor builds the account for a user and their permissions.
 func AccountFor(userID string, perms []string) Account {
-	return Account{UserID: userID, All: authz.Allows(perms, authz.AllAccounts)}
+	return Account{UserID: userID, TenantID: TenantOf(userID), All: authz.Allows(perms, authz.AllAccounts)}
 }
 
 // AccountOf loads the account of a user (bot, API tokens).
@@ -65,7 +97,7 @@ func (a Account) Owns(table, id string) bool {
 	if a.All {
 		return true
 	}
-	return owners[0].OwnerID != nil && *owners[0].OwnerID == a.UserID
+	return owners[0].OwnerID != nil && *owners[0].OwnerID == a.Tenant()
 }
 
 // Check returns ErrNotFound unless the account owns every id (empty ids are
@@ -95,7 +127,7 @@ func (a Account) Scope(q orm.Query, column string) orm.Query {
 	if column == "" {
 		column = "owner_id"
 	}
-	return q.Where(column+" = ?", a.UserID)
+	return q.Where(column+" = ?", a.Tenant())
 }
 
 // SQL returns a condition (and its argument) limiting raw SQL to the
@@ -105,17 +137,16 @@ func (a Account) SQL(column string) (string, []any) {
 	if a.All {
 		return "", nil
 	}
-	return fmt.Sprintf(" AND %s = ?", column), []any{a.UserID}
+	return fmt.Sprintf(" AND %s = ?", column), []any{a.Tenant()}
 }
 
-// Owner is the owner_id for rows the account creates.
+// Owner is the owner_id for rows the account creates: the team's account.
 func (a Account) Owner() *string {
-	if a.UserID == "" {
-		return nil
-	}
-	id := a.UserID
-	return &id
+	return optional(a.Tenant())
 }
+
+// OwnerFor is the owner_id for rows a user creates.
+func OwnerFor(userID string) *string { return optional(TenantOf(userID)) }
 
 // ScopedTopics are realtime topics that carry every account's events. Staff
 // subscribe to the plain topic; a customer subscribes to "<topic>:<user id>".
@@ -145,4 +176,26 @@ func BroadcastOwner(broadcastID string) *string {
 	}
 	ownerCache.Store(broadcastID, id)
 	return optional(id)
+}
+
+// AccountClosed explains why a team member can't sign in because the
+// account they belong to is disabled or deleted, or returns "".
+func AccountClosed(userID string) string {
+	tenant := TenantOf(userID)
+	if tenant == "" || tenant == userID {
+		return ""
+	}
+	var row struct {
+		DisabledAt *string
+		DeletedAt  *string
+		Found      int
+	}
+	_ = facades.Orm().Query().Raw(`SELECT disabled_at, deleted_at, 1 AS found FROM users WHERE id = ?`, tenant).Scan(&row)
+	if row.Found == 0 || row.DeletedAt != nil {
+		return "The account you belong to no longer exists."
+	}
+	if row.DisabledAt != nil {
+		return "The account you belong to is disabled."
+	}
+	return ""
 }

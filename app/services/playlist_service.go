@@ -153,7 +153,7 @@ func (s *PlaylistService) Create(ctx context.Context, in PlaylistInput, userID s
 	if err := validHeader(in.UserAgent, 512); err != nil {
 		return nil, fieldError("user_agent", "The User-Agent "+err.Error())
 	}
-	pl := &models.IPTVPlaylist{Model: models.Model{ID: models.NewID()}, UserAgent: strings.TrimSpace(in.UserAgent), Status: "pending", CreatedBy: &userID, OwnerID: optional(userID)}
+	pl := &models.IPTVPlaylist{Model: models.Model{ID: models.NewID()}, UserAgent: strings.TrimSpace(in.UserAgent), Status: "pending", CreatedBy: &userID, OwnerID: OwnerFor(userID)}
 	switch {
 	case in.URL != "":
 		u, err := s.checkURL(ctx, in.URL)

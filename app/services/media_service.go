@@ -228,7 +228,7 @@ func (s *MediaService) CompleteUpload(ctx context.Context, id, userID string) (*
 	asset := &models.MediaAsset{
 		Model: models.Model{ID: models.NewID()}, FolderID: up.FolderID, Kind: string(kind), Name: truncate(name, 200),
 		OriginalFilename: up.Filename, MimeType: mime, SizeBytes: up.Size, SHA256: sum, StoragePath: rel,
-		Metadata: map[string]any{}, Status: "processing", UploadedBy: &up.UserID, OwnerID: optional(up.UserID),
+		Metadata: map[string]any{}, Status: "processing", UploadedBy: &up.UserID, OwnerID: OwnerFor(up.UserID),
 	}
 	if probe != nil {
 		if probe.Video != nil {
@@ -422,7 +422,7 @@ func (s *MediaService) CreateFolder(name string, parentID *string, ownerID strin
 	if parentID != nil && *parentID == "" {
 		parentID = nil
 	}
-	f := &models.MediaFolder{Model: models.Model{ID: models.NewID()}, Name: name, ParentID: parentID, OwnerID: optional(ownerID)}
+	f := &models.MediaFolder{Model: models.Model{ID: models.NewID()}, Name: name, ParentID: parentID, OwnerID: OwnerFor(ownerID)}
 	if err := facades.Orm().Query().Create(f); err != nil {
 		if sqlitedb.IsUnique(err, "media_folders_name_unique") {
 			return nil, fieldError("name", "A folder with this name already exists here.")

@@ -29,19 +29,25 @@ type AccountInput struct {
 }
 
 var assignableRoles = map[string]bool{authz.RoleCustomer: true, authz.RoleAdmin: true, authz.RoleOperator: true,
-	authz.RoleViewer: true, authz.RoleOwner: true}
+	authz.RoleViewer: true, authz.RoleOwner: true, authz.RoleTeamOperator: true, authz.RoleTeamViewer: true}
 
 // AccountRow is a user as the accounts page lists it.
 type AccountRow struct {
 	User  models.User `json:"user"`
 	Role  string      `json:"role"`
 	Usage Usage       `json:"usage"`
+	// TeamOf names the account a team member belongs to ("" for holders).
+	TeamOf string `json:"team_of"`
 }
 
 func ListAccounts() ([]AccountRow, error) {
 	var users []models.User
 	if err := facades.Orm().Query().With("Plan").With("Roles").Order("created_at").Find(&users); err != nil {
 		return nil, err
+	}
+	names := map[string]string{}
+	for _, u := range users {
+		names[u.ID] = u.Name
 	}
 	out := make([]AccountRow, 0, len(users))
 	for _, u := range users {
@@ -50,7 +56,13 @@ func ListAccounts() ([]AccountRow, error) {
 			role = u.Roles[0].Name
 		}
 		u.Roles = nil
-		out = append(out, AccountRow{User: u, Role: role, Usage: UsageOf(u.ID)})
+		row := AccountRow{User: u, Role: role}
+		if u.AccountID != nil && *u.AccountID != u.ID {
+			row.TeamOf = names[*u.AccountID]
+		} else {
+			row.Usage = UsageOf(u.ID)
+		}
+		out = append(out, row)
 	}
 	return out, nil
 }
@@ -143,7 +155,11 @@ func CreateAccount(in AccountInput, actorID string) (*models.User, error) {
 			expires = ExtendAccount(user, plan.DurationDays)
 		}
 	}
-	update := map[string]any{"plan_id": in.PlanID, "expires_at": expires, "created_by": optional(actorID), "notes": in.Notes}
+	account := user.ID
+	if in.Role != authz.RoleCustomer && actorID != "" {
+		account = TenantOf(actorID) // staff join the creator's account (#1's team)
+	}
+	update := map[string]any{"plan_id": in.PlanID, "expires_at": expires, "created_by": optional(actorID), "notes": in.Notes, "account_id": account}
 	if in.Disabled != nil && *in.Disabled {
 		update["disabled_at"] = carbon.NewDateTime(carbon.Now())
 	}
@@ -278,9 +294,12 @@ func endSessions(userID string) {
 
 // MyAccount is what the signed-in user sees about their own plan.
 func MyAccount(userID string) map[string]any {
-	var user models.User
-	_ = facades.Orm().Query().With("Plan").Where("id", userID).First(&user)
+	tenant := TenantOf(userID)
+	var holder models.User
+	_ = facades.Orm().Query().With("Plan").Where("id", tenant).First(&holder)
 	acc, _ := AccountOf(userID)
-	return map[string]any{"all_accounts": acc.All, "plan": user.Plan, "expires_at": user.ExpiresAt,
-		"expired": user.IsExpired(), "usage": UsageOf(userID)}
+	return map[string]any{"all_accounts": acc.All, "plan": holder.Plan, "expires_at": holder.ExpiresAt,
+		"expired": holder.IsExpired(), "usage": UsageOf(tenant),
+		// The team: whose account this is, and whether the user holds it.
+		"tenant_id": tenant, "account_name": holder.Name, "is_holder": tenant == userID}
 }

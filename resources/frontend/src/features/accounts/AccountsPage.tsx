@@ -107,6 +107,7 @@ function AccountsTable({ onEdit, onNew }: { onEdit: (a: AccountRow) => void; onN
                 <td className="max-w-[14rem] px-4 py-2.5">
                   <p className="truncate font-medium">{a.user.name}{a.user.id === me && <span className="text-muted-foreground"> (you)</span>}</p>
                   <p className="truncate text-xs text-muted-foreground">{a.user.email}</p>
+                  {a.team_of && <p className="truncate text-xs text-subtle-foreground">Team of {a.team_of}</p>}
                   {/* On phones the other columns are hidden: show the essentials here. */}
                   <p className="mt-1 text-xs sm:hidden">{roleLabel(a.role)}{p ? ` · ${p.name}` : ''} · <span className={exp.tone}>{exp.text}</span></p>
                 </td>
@@ -119,10 +120,11 @@ function AccountsTable({ onEdit, onNew }: { onEdit: (a: AccountRow) => void; onN
                 </td>
                 <td className={cn('hidden px-4 py-2.5 md:table-cell', exp.tone)}>{a.role === 'customer' ? exp.text : '—'}</td>
                 <td className="hidden px-4 py-2.5 text-xs text-muted-foreground lg:table-cell">
-                  {a.usage.live_broadcasts}{p?.max_live_broadcasts ? `/${p.max_live_broadcasts}` : ''} live ·{' '}
+                  {a.team_of ? `Uses ${a.team_of}'s account` : <>{a.usage.live_broadcasts}{p?.max_live_broadcasts ? `/${p.max_live_broadcasts}` : ''} live ·{' '}
                   {a.usage.sources}{p?.max_sources ? `/${p.max_sources}` : ''} sources ·{' '}
                   {a.usage.destinations}{p?.max_destinations ? `/${p.max_destinations}` : ''} destinations ·{' '}
                   {bytes(a.usage.storage_bytes)}{p?.max_storage_mb ? ` of ${limit(p.max_storage_mb, ' MB')}` : ''}
+                  {a.usage.members > 0 ? ` · ${a.usage.members} in team` : ''}</>}
                 </td>
                 <td className="px-2 text-right">
                   <DropdownMenu>
@@ -204,6 +206,7 @@ function PlansTable({ onEdit, onNew }: { onEdit: (p: Plan) => void; onNew: () =>
             <Limit label="Broadcasts" value={limit(p.max_broadcasts)} />
             <Limit label="Sources" value={limit(p.max_sources)} />
             <Limit label="Destinations" value={limit(p.max_destinations)} />
+            <Limit label="Team members" value={limit(p.max_members)} />
             <Limit label="Storage" value={limit(p.max_storage_mb, ' MB')} />
             <Limit label="Top quality" value={limit(p.max_height, 'p')} />
             <Limit label="Top bitrate" value={limit(p.max_bitrate_kbps, ' kb/s')} />

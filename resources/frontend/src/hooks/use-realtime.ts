@@ -13,7 +13,7 @@ export function useTopic<T = unknown>(name: string | null, onEvent: (event: Real
   ref.current = onEvent
   const session = useSession().data
   const topic = name && SCOPED_TOPICS.has(name)
-    ? (session ? (session.account?.all_accounts ? name : `${name}:${session.user.id}`) : null)
+    ? (session ? (session.account?.all_accounts ? name : `${name}:${session.account?.tenant_id || session.user.id}`) : null)
     : name
   useEffect(() => {
     if (!topic) return

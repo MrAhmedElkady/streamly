@@ -297,7 +297,7 @@ func (s *BroadcastService) Create(in BroadcastInput, userID string) (*models.Bro
 	}
 	b := &models.Broadcast{
 		Model: models.Model{ID: models.NewID()}, Name: in.Name, Description: in.Description, Status: string(broadcast.Draft),
-		EncodingProfileID: in.EncodingProfileID, OutputStrategy: in.OutputStrategy, RecoveryPolicy: policy, CreatedBy: &userID, OwnerID: optional(userID),
+		EncodingProfileID: in.EncodingProfileID, OutputStrategy: in.OutputStrategy, RecoveryPolicy: policy, CreatedBy: &userID, OwnerID: OwnerFor(userID),
 		OverlayTemplateID: in.OverlayTemplateID, ServerID: in.ServerID,
 	}
 	err := facades.Orm().Transaction(func(tx orm.Query) error {

@@ -86,6 +86,9 @@ func (c *AuthController) Login(ctx http.Context) http.Response {
 		})
 		return api.Fail(ctx, http.StatusUnauthorized, api.CodeUnauthorized, "These credentials do not match our records.")
 	}
+	if msg := services.AccountClosed(user.ID); msg != "" {
+		return api.Fail(ctx, http.StatusUnauthorized, api.CodeUnauthorized, msg)
+	}
 
 	if _, err := facades.Auth(ctx).Login(&user); err != nil {
 		return api.Fail(ctx, http.StatusInternalServerError, api.CodeInternal, "Could not start a session.")

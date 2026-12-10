@@ -101,7 +101,7 @@ func (s *DestinationService) Create(ctx context.Context, in DestinationInput, us
 	if err := CheckCreate(userID, "destinations", 1); err != nil {
 		return nil, err
 	}
-	d := &models.Destination{Model: models.Model{ID: models.NewID()}, Enabled: true, HealthStatus: "unknown", CreatedBy: &userID, OwnerID: optional(userID)}
+	d := &models.Destination{Model: models.Model{ID: models.NewID()}, Enabled: true, HealthStatus: "unknown", CreatedBy: &userID, OwnerID: OwnerFor(userID)}
 	if err := s.apply(ctx, in, d); err != nil {
 		return nil, err
 	}

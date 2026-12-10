@@ -202,7 +202,7 @@ func VerifyToken(raw string) (*APIToken, *models.User, []string, error) {
 	}
 	t := rows[0].token()
 	var user models.User
-	if err := facades.Orm().Query().Where("id", t.UserID).First(&user); err != nil || user.ID == "" || user.IsDisabled() {
+	if err := facades.Orm().Query().Where("id", t.UserID).First(&user); err != nil || user.ID == "" || user.IsDisabled() || AccountClosed(user.ID) != "" {
 		return nil, nil, nil, ErrNotFound
 	}
 	granted, err := NewAuthzService().Permissions(user.ID)

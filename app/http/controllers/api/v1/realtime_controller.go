@@ -35,7 +35,7 @@ func (c *RealtimeController) Connect(ctx http.Context) http.Response {
 		kind, rest, _ := strings.Cut(topic, ":")
 		if services.ScopedTopics[kind] {
 			// Staff get the plain topic; everyone gets their own copy.
-			if !(rest == "" && acc.All) && rest != acc.UserID {
+			if !(rest == "" && acc.All) && rest != acc.Tenant() {
 				return false
 			}
 			if kind == "overview" || kind == "notifications" {

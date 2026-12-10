@@ -13,7 +13,9 @@ export const ROLES: { value: AccountRole; label: string; hint: string }[] = [
   { value: 'owner', label: 'Owner', hint: 'Everything, including accounts and plans.' },
 ]
 
-export const roleLabel = (r: AccountRole) => ROLES.find((x) => x.value === r)?.label ?? r
+const TEAM_LABEL: Partial<Record<AccountRole, string>> = { team_operator: 'Team operator', team_viewer: 'Team viewer' }
+
+export const roleLabel = (r: AccountRole) => ROLES.find((x) => x.value === r)?.label ?? TEAM_LABEL[r] ?? r
 
 export function useAccounts() {
   return useQuery({ queryKey: accountsKey, queryFn: () => api.get<AccountRow[]>('accounts') })
