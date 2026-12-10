@@ -89,6 +89,10 @@ SUMMARIES = {
     "POST /schedules": "Create a schedule",
     "PUT /schedules/{id}": "Update a schedule",
     "DELETE /schedules/{id}": "Delete a schedule",
+    "GET /system/server": "Server address (domain, HTTPS, port, change status) and email settings (owner)",
+    "PUT /system/server/address": "Switch to a domain with automatic HTTPS ({domain}) or none ({domain: \"\"}), and/or a port; applied by root like updates, rolled back if the panel doesn't come back (202)",
+    "PUT /system/server/mail": "Email server (SMTP) for notifications; an empty password keeps the current one, an empty host turns email off",
+    "POST /system/server/mail/test": "Send a test email to yourself",
     "GET /team": "Members of your account's team with their roles; meta has the roles you may give, the plan and usage",
     "POST /team": "Add a team member (name, email, password, role from meta.roles); they share the account's data within their role",
     "PUT /team/{id}": "Change a member's role, name, email, password (empty keeps it) or disabled",
@@ -161,6 +165,7 @@ BODIES = {
     "POST /api-tokens": "TokenInput",
     "PUT /telegram/bot": "BotToken",
     "POST /team": "AccountInput", "PUT /team/{id}": "AccountInput",
+    "PUT /system/server/address": "AddressInput", "PUT /system/server/mail": "MailInput",
 }
 
 CONFLICTS = {"POST /broadcasts/{id}/start", "POST /broadcasts/{id}/restart", "DELETE /broadcasts/{id}",
@@ -185,6 +190,13 @@ COMPONENTS = {
             "fields": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}, "description": "Per-field messages (validation_failed)."},
             "request_id": {"type": "string"}}}}},
         "Data": {"type": "object", "required": ["data"], "properties": {"data": {}}},
+        "AddressInput": {"type": "object", "properties": {
+            "domain": {"type": "string", "description": "e.g. live.example.com (must already resolve here); empty = no domain, http://IP:PORT"},
+            "port": {"type": "integer", "minimum": 1024, "maximum": 65535, "description": "Port Streamly listens on; 0 keeps it"}}},
+        "MailInput": {"type": "object", "properties": {
+            "host": {"type": "string"}, "port": {"type": "integer"}, "username": {"type": "string"},
+            "password": {"type": "string", "writeOnly": True, "description": "Empty keeps the current one"},
+            "from_address": {"type": "string", "format": "email"}, "from_name": {"type": "string"}}},
         "BotToken": {"type": "object", "required": ["token"], "properties": {
             "token": {"type": "string", "writeOnly": True, "description": "From @BotFather; empty removes the bot"}}},
         "TokenInput": {"type": "object", "required": ["name"], "properties": {

@@ -22,6 +22,7 @@ Frontend: React + TypeScript + Vite + Tailwind + shadcn/ui, embedded in the bina
 - [Install with Docker](#install-with-docker)
 - [Installer options](#installer-options)
 - [After installing](#after-installing)
+- [Change the domain, HTTPS or port](#change-the-domain-https-or-port)
 - [Upgrade, roll back, uninstall](#upgrade-roll-back-uninstall)
 - [Back up](#back-up)
 - [Automatic deploys from GitHub](#automatic-deploys-from-github)
@@ -384,6 +385,32 @@ Telegram, start the live stream in the app first (**Stream with… → Start
 streaming**), and copy a fresh server URL and stream key each time you revoke
 them. A source that delivers video too slowly (speed well below 1.0× in the
 log) also makes the server give up; the log of the run shows the speed.
+
+## Change the domain, HTTPS or port
+
+From the panel: **Settings → Server → Address and HTTPS** (owner). Enter a
+domain to serve Streamly at `https://domain` with a free, auto-renewed
+certificate (Caddy), or leave it empty for `http://IP:PORT`, and/or change
+the port. Point the domain's DNS A record at the server first; ports 80 and
+443 must be open. Like updates, the panel only writes a request: root
+validates it, runs `install.sh --reconfigure`, restarts Streamly and goes
+back to the previous address by itself if the panel doesn't come back
+healthy. Broadcasts reconnect within seconds.
+
+The same from a shell:
+
+```bash
+sudo bash /opt/streamly/install.sh --reconfigure --domain live.example.com
+sudo bash /opt/streamly/install.sh --reconfigure --port 3100
+sudo bash /opt/streamly/install.sh --reconfigure --no-domain
+```
+
+**Email (SMTP)** for alerts is set in **Settings → Server → Email server**:
+saved encrypted in the database and applied at once (no restart), with a
+**Send me a test email** button. It overrides the `MAIL_*` environment.
+
+Installs from before this release get the panel's address settings after
+their next update (the update installs the new root helper).
 
 ## Upgrade, roll back, uninstall
 

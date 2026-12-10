@@ -139,7 +139,7 @@ cleans up.
 | `STREAMLY_PLAYLIST_MAX_MB` | Largest IPTV playlist the server downloads or accepts as an upload (default 2048). Saved lists are stored in `storage/iptv/`. |
 | `STREAMLY_IPTV_MAX_CONNECTIONS` | Connections Streamly opens at once per IPTV account (default 1). Broadcasts take priority over previews and source checks. Raise it if your plan allows more. |
 | `STREAMLY_SHARE_SOURCES` | Broadcasts of the same network source on one server share a single connection to it (default `true`). |
-| `MAIL_*` | SMTP for email notifications. |
+| `MAIL_*` | SMTP for email notifications (Settings → Server → Email server overrides it). |
 | `STREAMLY_TELEGRAM_BOT_TOKEN` | Token of the Streamly Telegram bot (from @BotFather), if not set in Settings → Telegram (the panel's value wins). Needs outbound HTTPS to api.telegram.org. |
 | `STREAMLY_REPO` | `owner/name` of the GitHub repository releases come from (updates). |
 | `STREAMLY_GITHUB_TOKEN` | Read token for a private repository: update checks and downloads. |

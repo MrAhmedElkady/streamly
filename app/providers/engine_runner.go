@@ -55,6 +55,7 @@ func (r *EngineRunner) Run() error {
 		}
 	}()
 
+	services.ApplyMailSettings()
 	go services.RunTelegramBot(r.ctx)
 
 	go func() {

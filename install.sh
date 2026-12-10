@@ -31,7 +31,8 @@ ADMIN_EMAIL=""
 ARCHIVE=""
 ASSUME_YES=false
 VERBOSE=false
-MODE="install"   # install | upgrade | uninstall
+MODE="install"   # install | upgrade | reconfigure | uninstall
+NO_DOMAIN=false  # --no-domain: stop serving HTTPS on a domain (reconfigure)
 PURGE=false
 SKIP_DEPS=false
 FAILED_SHOWN=false
@@ -55,6 +56,9 @@ Usage: sudo bash install.sh [options]
   --version vX.Y.Z     Release to install (default: latest).
   --archive FILE       Install from a local streamly-linux-<arch>.tar.gz (offline / CI).
   --upgrade            Upgrade an existing install (also chosen automatically).
+  --reconfigure        Change the domain (HTTPS) or port of an existing install;
+                       rolls back if Streamly doesn't come back healthy.
+  --no-domain          With --reconfigure: stop using a domain; serve http://IP:PORT.
   --uninstall          Remove the service and binary; keeps data and config.
   --purge              With --uninstall: also delete ${DATA_DIR} and ${CONFIG_DIR}.
   --skip-deps          Do not install packages; only check them.
@@ -81,6 +85,8 @@ while [ $# -gt 0 ]; do
 		--archive) ARCHIVE="${2:-}"; shift ;;
 		--archive=*) ARCHIVE="${1#*=}" ;;
 		--upgrade) MODE="upgrade" ;;
+		--reconfigure) MODE="reconfigure" ;;
+		--no-domain) NO_DOMAIN=true ;;
 		--uninstall) MODE="uninstall" ;;
 		--purge) PURGE=true ;;
 		--skip-deps) SKIP_DEPS=true ;;
@@ -135,6 +141,10 @@ confirm() {
 	case "$answer" in [yY]*) return 0 ;; *) return 1 ;; esac
 }
 
+
+valid_domain() { # a hostname with at least one dot: lowercase letters, digits, hyphens
+	[[ "$1" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] && [ "${#1}" -le 253 ]
+}
 
 # ------------------------------------------------------------------------------
 # Root / sudo
@@ -556,6 +566,7 @@ EOF
 	write_updater
 	run "systemctl daemon-reload" systemctl daemon-reload
 	run "Enable updater" systemctl enable --now streamly-update.path
+	run "Enable reconfigurer" systemctl enable --now streamly-reconfigure.path
 	ok "Service file written to $SERVICE_FILE"
 }
 
@@ -624,6 +635,76 @@ Description=Watch for Streamly update requests
 [Path]
 PathExists=$DATA_DIR/update/request
 Unit=streamly-update.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	write_reconfigurer
+}
+
+# The panel's Server tab changes the domain and port the same way: it writes
+# DOMAIN= and PORT= lines to $DATA_DIR/update/reconfigure; root validates
+# them and runs install.sh --reconfigure (with automatic rollback).
+write_reconfigurer() {
+	cat >/usr/local/sbin/streamly-reconfigure <<'RECONF'
+#!/bin/bash
+# Applies a domain/port change requested from the panel. Run as root by
+# streamly-reconfigure.service; written by install.sh.
+set -u
+DIR=/var/lib/streamly/update
+REQ=$DIR/reconfigure
+STATUS=$DIR/reconfigure-status.json
+LOG=$DIR/reconfigure.log
+[ -f "$REQ" ] || exit 0
+domain=$(sed -n 's/^DOMAIN=//p' "$REQ" | head -1 | tr -d '[:space:]' | tr 'A-Z' 'a-z')
+port=$(sed -n 's/^PORT=//p' "$REQ" | head -1 | tr -d '[:space:]')
+rm -f "$REQ"
+
+status() { # state message
+	local tmp
+	tmp=$(mktemp "$DIR/.rstatus.XXXXXX")
+	printf '{"state":"%s","domain":"%s","port":"%s","message":"%s","updated_at":"%s"}\n' \
+		"$1" "$domain" "$port" "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$tmp"
+	chmod 0644 "$tmp"
+	mv -f "$tmp" "$STATUS"
+}
+
+if [ -n "$domain" ] && ! { [[ "$domain" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] && [ "${#domain}" -le 253 ]; }; then
+	domain=""; status failed "The domain is not valid."; exit 1
+fi
+if [ -n "$port" ] && ! { [[ "$port" =~ ^[0-9]{4,5}$ ]] && [ "$port" -ge 1024 ] && [ "$port" -le 65535 ]; }; then
+	port=""; status failed "The port must be between 1024 and 65535."; exit 1
+fi
+args=(--reconfigure --yes)
+if [ -n "$domain" ]; then args+=(--domain "$domain"); else args+=(--no-domain); fi
+[ -n "$port" ] && args+=(--port "$port")
+status running "Applying"
+if bash /opt/streamly/install.sh "${args[@]}" >"$LOG" 2>&1; then
+	status succeeded "Applied"
+else
+	msg=$(sed 's/\x1b\[[0-9;]*m//g' "$LOG" | grep -E 'rolled back|✗' | tail -1 | tr -d '"\\' | sed 's/^[[:space:]✗]*//' | cut -c1-200)
+	status failed "${msg:-The change failed. Details: $LOG}"
+fi
+RECONF
+	sed -i "s|^DIR=/var/lib/streamly/update$|DIR=$DATA_DIR/update|" /usr/local/sbin/streamly-reconfigure
+	chmod 0750 /usr/local/sbin/streamly-reconfigure
+	cat >/etc/systemd/system/streamly-reconfigure.service <<EOF
+[Unit]
+Description=Apply a Streamly domain or port change requested from the panel
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/streamly-reconfigure
+TimeoutStartSec=600
+EOF
+	cat >/etc/systemd/system/streamly-reconfigure.path <<EOF
+[Unit]
+Description=Watch for Streamly domain and port changes
+
+[Path]
+PathExists=$DATA_DIR/update/reconfigure
+Unit=streamly-reconfigure.service
 
 [Install]
 WantedBy=multi-user.target
@@ -804,12 +885,87 @@ do_upgrade() {
 	printf '\n%sStreamly upgraded to %s.%s\n\n' "$GREEN" "${NEW_VERSION:-the new version}" "$NC"
 }
 
+# remove_caddy_site undoes setup_caddy: the site file goes back to what was
+# there before Streamly (or away), and Caddy stops if Streamly started it.
+remove_caddy_site() {
+	local site="/etc/caddy/Caddyfile"
+	{ [ -f "$site" ] && grep -q "# managed by streamly" "$site"; } || return 0
+	if [ -f "$site.before-streamly" ]; then
+		mv -f "$site.before-streamly" "$site"
+		run "Reload Caddy" systemctl restart caddy
+	else
+		rm -f "$site"
+		systemctl disable --now caddy >>"$LOG_FILE" 2>&1 || true
+	fi
+	ok "Caddy no longer serves Streamly"
+}
+
+do_reconfigure() {
+	[ -f "$ENV_FILE" ] || fail "No existing install found ($ENV_FILE is missing)."
+	local old_port old_url old_domain
+	old_port=$(sed -n 's/^APP_PORT=//p' "$ENV_FILE" | head -1)
+	old_url=$(sed -n 's/^APP_URL=//p' "$ENV_FILE" | head -1)
+	old_domain=""
+	case "$old_url" in https://*) old_domain=${old_url#https://}; old_domain=${old_domain%%/*} ;; esac
+	if $NO_DOMAIN; then DOMAIN=""; elif [ -z "$DOMAIN" ]; then DOMAIN=$old_domain; fi
+	PORT="${PORT:-$old_port}"
+	[[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || fail "Invalid port: $PORT"
+	step "Changing ${old_domain:-no domain}, port ${old_port} → ${DOMAIN:-no domain}, port ${PORT}"
+	if [ "$PORT" != "$old_port" ] && port_in_use "$PORT"; then
+		local owner; owner=$(port_owner "$PORT")
+		[ "$owner" = "streamly" ] || fail "Port $PORT is already used${owner:+ by $owner}."
+	fi
+	if [ -n "$DOMAIN" ]; then
+		for p in 80 443; do
+			if port_in_use "$p"; then
+				local owner; owner=$(port_owner "$p")
+				[ "$owner" = "caddy" ] || fail "Port $p is used${owner:+ by $owner}. HTTPS on a domain needs ports 80 and 443."
+			fi
+		done
+	fi
+
+	local stamp; stamp=$(date -u +%Y%m%d-%H%M%S)
+	cp -p "$ENV_FILE" "$ENV_FILE.before-$stamp"
+	[ -f /etc/caddy/Caddyfile ] && cp -p /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.before-$stamp"
+
+	local scheme_url
+	if [ -n "$DOMAIN" ]; then scheme_url="https://$DOMAIN"; else scheme_url="http://$(server_ip):$PORT"; fi
+	set_env APP_URL "$scheme_url"
+	set_env APP_PORT "$PORT"
+	set_env APP_HOST "$([ -n "$DOMAIN" ] && echo 127.0.0.1 || echo 0.0.0.0)"
+	set_env SESSION_SECURE "$([ -n "$DOMAIN" ] && echo true || echo false)"
+	set_env STREAMLY_TRUSTED_PROXIES "$([ -n "$DOMAIN" ] && echo 127.0.0.1)"
+	if [ -n "$DOMAIN" ]; then setup_caddy; else remove_caddy_site; fi
+	open_firewall
+
+	if ! { systemctl restart streamly >>"$LOG_FILE" 2>&1 && wait_healthy; }; then
+		warn "Streamly did not come back; restoring the previous settings"
+		cp -p "$ENV_FILE.before-$stamp" "$ENV_FILE"
+		if [ -f "/etc/caddy/Caddyfile.before-$stamp" ]; then
+			cp -p "/etc/caddy/Caddyfile.before-$stamp" /etc/caddy/Caddyfile
+			systemctl restart caddy >>"$LOG_FILE" 2>&1 || true
+		elif [ -f /etc/caddy/Caddyfile ] && grep -q "# managed by streamly" /etc/caddy/Caddyfile; then
+			rm -f /etc/caddy/Caddyfile
+			systemctl disable --now caddy >>"$LOG_FILE" 2>&1 || true
+		fi
+		PORT=$old_port
+		systemctl restart streamly >>"$LOG_FILE" 2>&1 || true
+		fail "Change rolled back to ${old_domain:-no domain}, port ${old_port}. See $LOG_FILE"
+	fi
+	rm -f "$ENV_FILE.before-$stamp" "/etc/caddy/Caddyfile.before-$stamp"
+	ok "Streamly is running at $scheme_url"
+	printf '\n%sStreamly now answers at %s%s\n\n' "$GREEN" "$scheme_url" "$NC"
+}
+
 do_uninstall() {
 	step "Uninstalling Streamly"
 	systemctl disable --now streamly >>"$LOG_FILE" 2>&1 || true
 	systemctl disable --now streamly-update.path >>"$LOG_FILE" 2>&1 || true
+	systemctl disable --now streamly-reconfigure.path >>"$LOG_FILE" 2>&1 || true
 	rm -f "$SERVICE_FILE" /usr/local/bin/streamly /usr/local/sbin/streamly-update \
-		/etc/systemd/system/streamly-update.service /etc/systemd/system/streamly-update.path
+		/etc/systemd/system/streamly-update.service /etc/systemd/system/streamly-update.path \
+		/usr/local/sbin/streamly-reconfigure /etc/systemd/system/streamly-reconfigure.service \
+		/etc/systemd/system/streamly-reconfigure.path
 	systemctl daemon-reload >>"$LOG_FILE" 2>&1 || true
 	rm -rf "$INSTALL_DIR"
 	ok "Service and binary removed"
@@ -866,10 +1022,15 @@ main() {
 		info "For a clean install instead, run: bash install.sh --uninstall --purge"
 		REUSE_CONFIG=true
 	fi
+	if [ -n "$DOMAIN" ]; then
+		DOMAIN=$(printf '%s' "$DOMAIN" | tr 'A-Z' 'a-z')
+		valid_domain "$DOMAIN" || fail "Invalid domain: $DOMAIN"
+	fi
 	detect_system
 	case "$MODE" in
 		install) do_install ;;
 		upgrade) do_upgrade ;;
+		reconfigure) do_reconfigure ;;
 		uninstall) do_uninstall ;;
 	esac
 }

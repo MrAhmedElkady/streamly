@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCan, useSession } from '@/features/auth/api'
 import { BroadcastDefaultsSettings, GeneralSettings, ImportExportSettings, NotificationSettings, ServerSettings } from './sections'
 import { ApiTokens } from './ApiTokens'
+import { ServerAdmin } from './ServerAdmin'
 import { TeamSettings } from './TeamSettings'
 import { TelegramSettings } from './TelegramSettings'
 import { UpdateSettings } from './UpdateSettings'
@@ -46,7 +47,7 @@ export function SettingsPage() {
           {canNotify && <TabsContent value="notifications"><NotificationSettings /></TabsContent>}
           {canNotify && <TabsContent value="telegram"><TelegramSettings /></TabsContent>}
           <TabsContent value="transfer"><ImportExportSettings /></TabsContent>
-          {canManage && <TabsContent value="server"><ServerSettings /></TabsContent>}
+          {canManage && <TabsContent value="server" className="space-y-4">{canUpdate && <ServerAdmin />}<ServerSettings /></TabsContent>}
           {canUpdate && <TabsContent value="updates"><UpdateSettings /></TabsContent>}
           {canTeam && <TabsContent value="team"><TeamSettings /></TabsContent>}
           {canTokens && <TabsContent value="tokens"><ApiTokens /></TabsContent>}
