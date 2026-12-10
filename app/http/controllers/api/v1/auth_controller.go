@@ -32,6 +32,9 @@ func NewAuthController() *AuthController {
 // Csrf returns the session's CSRF token. GET requests also carry it in the
 // X-CSRF-TOKEN response header.
 func (c *AuthController) Csrf(ctx http.Context) http.Response {
+	if _, ok := middleware.BearerToken(ctx); ok {
+		return noSessionForTokens(ctx)
+	}
 	return api.Data(ctx, http.StatusOK, http.Json{"csrf_token": ctx.Request().Session().Token()})
 }
 
@@ -40,7 +43,16 @@ type loginRequest struct {
 	Password string `form:"password" json:"password"`
 }
 
+// noSessionForTokens answers session endpoints called with an API token:
+// tokens need no login, logout or CSRF token.
+func noSessionForTokens(ctx http.Context) http.Response {
+	return api.Fail(ctx, http.StatusBadRequest, api.CodeValidation, "API tokens don't use sessions: send the token on every request instead.")
+}
+
 func (c *AuthController) Login(ctx http.Context) http.Response {
+	if _, ok := middleware.BearerToken(ctx); ok {
+		return noSessionForTokens(ctx)
+	}
 	validator, err := ctx.Request().Validate(map[string]any{
 		"email":    "required|email|max_len:254",
 		"password": "required|string|max_len:1024",
@@ -92,6 +104,9 @@ func (c *AuthController) Login(ctx http.Context) http.Response {
 }
 
 func (c *AuthController) Logout(ctx http.Context) http.Response {
+	if _, ok := middleware.BearerToken(ctx); ok {
+		return noSessionForTokens(ctx)
+	}
 	user := middleware.CurrentUser(ctx)
 	if err := facades.Auth(ctx).Logout(); err != nil {
 		return api.Fail(ctx, http.StatusInternalServerError, api.CodeInternal, "Could not end the session.")
@@ -113,6 +128,12 @@ func (c *AuthController) session(ctx http.Context, user *models.User) http.Respo
 	if err != nil {
 		return api.Fail(ctx, http.StatusInternalServerError, api.CodeInternal, "Could not load permissions.")
 	}
+	csrf := ""
+	if _, isToken := ctx.Value(api.TokenKey).(string); isToken {
+		perms, _ = ctx.Value(api.PermissionsKey).([]string) // what this token may do
+	} else {
+		csrf = ctx.Request().Session().Token()
+	}
 	roles, err := c.authz.Roles(user.ID)
 	if err != nil {
 		return api.Fail(ctx, http.StatusInternalServerError, api.CodeInternal, "Could not load roles.")
@@ -129,6 +150,6 @@ func (c *AuthController) session(ctx http.Context, user *models.User) http.Respo
 		"roles":       roles,
 		"permissions": perms,
 		"account":     services.MyAccount(user.ID),
-		"csrf_token":  ctx.Request().Session().Token(),
+		"csrf_token":  csrf,
 	})
 }

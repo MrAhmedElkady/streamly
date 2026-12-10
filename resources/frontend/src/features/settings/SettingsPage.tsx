@@ -7,7 +7,9 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCan, useSession } from '@/features/auth/api'
 import { BroadcastDefaultsSettings, GeneralSettings, ImportExportSettings, NotificationSettings, ServerSettings } from './sections'
+import { ApiTokens } from './ApiTokens'
 import { UpdateSettings } from './UpdateSettings'
+import { parseTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { ACCENTS, usePreferences, type Density, type ThemePreference } from '@/stores/preferences'
 import type { MyAccount } from '@/types/api'
@@ -15,6 +17,7 @@ import type { MyAccount } from '@/types/api'
 export function SettingsPage() {
   const canUpdate = useCan('system.update')
   const canManage = useCan('settings.manage')
+  const canTokens = useCan('api_tokens.manage')
   return (
     <>
       <PageHeader title="Settings" description="Appearance is saved in this browser; everything else applies to the whole installation." />
@@ -28,6 +31,7 @@ export function SettingsPage() {
             <TabsTrigger value="transfer">Import and export</TabsTrigger>
             {canManage && <TabsTrigger value="server">Server</TabsTrigger>}
             {canUpdate && <TabsTrigger value="updates">Updates</TabsTrigger>}
+            {canTokens && <TabsTrigger value="tokens">API tokens</TabsTrigger>}
             <TabsTrigger value="account">Account</TabsTrigger>
           </TabsList>
           <TabsContent value="appearance"><AppearanceSettings /></TabsContent>
@@ -37,6 +41,7 @@ export function SettingsPage() {
           <TabsContent value="transfer"><ImportExportSettings /></TabsContent>
           {canManage && <TabsContent value="server"><ServerSettings /></TabsContent>}
           {canUpdate && <TabsContent value="updates"><UpdateSettings /></TabsContent>}
+          {canTokens && <TabsContent value="tokens"><ApiTokens /></TabsContent>}
           <TabsContent value="account"><AccountSettings /></TabsContent>
         </Tabs>
       </Page>
@@ -145,7 +150,7 @@ function PlanRows({ account }: { account: MyAccount }) {
       </Row>
       <Row label="Expires" hint="Broadcasts stop when the plan expires.">
         <span className={cn(account.expired && 'text-status-fail')}>
-          {account.expires_at ? `${account.expired ? 'Expired ' : ''}${new Date(account.expires_at).toLocaleDateString()}` : 'Never'}
+          {account.expires_at ? `${account.expired ? 'Expired ' : ''}${parseTime(account.expires_at).toLocaleDateString()}` : 'Never'}
         </span>
       </Row>
       <Row label="Usage" hint="What you use now, against your plan.">

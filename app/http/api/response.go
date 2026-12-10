@@ -66,6 +66,7 @@ const (
 	UserKey        contextKey = "user"
 	PermissionsKey contextKey = "permissions"
 	AccountKey     contextKey = "account"
+	TokenKey       contextKey = "api_token" // id of the API token, when one authenticated the request
 )
 
 // Paginated wraps a list with meta.

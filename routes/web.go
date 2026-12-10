@@ -35,6 +35,7 @@ func Api() {
 	settings := v1.NewSettingsController()
 	agents := v1.NewAgentController()
 	accounts := v1.NewAccountsController()
+	tokens := v1.NewTokenController()
 
 	router := routeFacade()
 	metrics := v1.NewMetricsController()
@@ -53,8 +54,8 @@ func Api() {
 			middleware.Deadline(60*time.Second),
 			middleware.RequireDependencies(),
 			frameworkmiddleware.Throttle("api"),
-			sessionmiddleware.StartSession(),
-			frameworkmiddleware.VerifyCsrfToken(),
+			middleware.SkipForTokens(sessionmiddleware.StartSession()),
+			middleware.SkipForTokens(frameworkmiddleware.VerifyCsrfToken()),
 		).
 		Group(func(r route.Router) {
 			r.Get("auth/csrf", auth.Csrf)
@@ -65,6 +66,9 @@ func Api() {
 				r.Post("auth/logout", auth.Logout)
 				r.Get("system/info", system.Info)
 				r.Get("account", accounts.Mine)
+				r.Middleware(can("api_tokens.manage")).Get("api-tokens", tokens.Index)
+				r.Middleware(can("api_tokens.manage")).Post("api-tokens", tokens.Store)
+				r.Middleware(can("api_tokens.manage")).Delete("api-tokens/{id}", tokens.Destroy)
 				r.Middleware(can("users.manage")).Get("accounts", accounts.Index)
 				r.Middleware(can("users.manage")).Post("accounts", accounts.Store)
 				r.Middleware(can("users.manage")).Get("accounts/{id}", accounts.Show)
@@ -197,6 +201,6 @@ func Agents() {
 func Realtime() {
 	ws := v1.NewRealtimeController()
 	routeFacade().
-		Middleware(middleware.RequestID(), middleware.RequireDependencies(), sessionmiddleware.StartSession(), middleware.Authenticate()).
+		Middleware(middleware.RequestID(), middleware.RequireDependencies(), middleware.SkipForTokens(sessionmiddleware.StartSession()), middleware.Authenticate()).
 		Get("/ws", ws.Connect)
 }

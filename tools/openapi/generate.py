@@ -89,6 +89,9 @@ SUMMARIES = {
     "POST /schedules": "Create a schedule",
     "PUT /schedules/{id}": "Update a schedule",
     "DELETE /schedules/{id}": "Delete a schedule",
+    "GET /api-tokens": "Your API tokens (never the secrets)",
+    "POST /api-tokens": "Create an API token; the response holds the secret, shown only this once",
+    "DELETE /api-tokens/{id}": "Revoke an API token now",
     "GET /account": "The signed-in account: plan, expiry, usage, and whether it sees every account",
     "GET /accounts": "All user accounts with role, plan, expiry and usage (owner)",
     "POST /accounts": "Create an account: a customer (own data, plan limits) or staff (admin, operator, viewer, owner)",
@@ -147,6 +150,7 @@ BODIES = {
     "POST /overlay-templates": "TemplateInput", "PUT /overlay-templates/{id}": "TemplateInput",
     "POST /accounts": "AccountInput", "PUT /accounts/{id}": "AccountInput",
     "POST /plans": "PlanInput", "PUT /plans/{id}": "PlanInput",
+    "POST /api-tokens": "TokenInput",
 }
 
 CONFLICTS = {"POST /broadcasts/{id}/start", "POST /broadcasts/{id}/restart", "DELETE /broadcasts/{id}",
@@ -156,11 +160,13 @@ COMPONENTS = {
     "securitySchemes": {
         "session": {"type": "apiKey", "in": "cookie", "name": "streamly_session",
                     "description": "Session cookie from POST /auth/login."},
+        "apiToken": {"type": "http", "scheme": "bearer", "bearerFormat": "stly_…",
+                     "description": "API token from Settings → API tokens (or POST /api-tokens). Send `Authorization: Bearer stly_…` on every request; no session cookie or CSRF token is needed. A token acts as its user, limited to its abilities, and can never manage tokens or accounts."},
         "metricsToken": {"type": "http", "scheme": "bearer", "description": "STREAMLY_METRICS_TOKEN"},
     },
     "parameters": {
-        "Csrf": {"name": "X-CSRF-TOKEN", "in": "header", "required": True, "schema": {"type": "string"},
-                 "description": "Required on POST/PUT/DELETE. A stale token yields 419: fetch a new one and retry once."},
+        "Csrf": {"name": "X-CSRF-TOKEN", "in": "header", "required": False, "schema": {"type": "string"},
+                 "description": "Session (web app) clients only, on POST/PUT/DELETE. Not needed with an API token. A stale token yields 419: fetch a new one and retry once."},
     },
     "schemas": {
         "Error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "object", "required": ["code", "message"], "properties": {
@@ -169,6 +175,11 @@ COMPONENTS = {
             "fields": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}, "description": "Per-field messages (validation_failed)."},
             "request_id": {"type": "string"}}}}},
         "Data": {"type": "object", "required": ["data"], "properties": {"data": {}}},
+        "TokenInput": {"type": "object", "required": ["name"], "properties": {
+            "name": {"type": "string", "maxLength": 80},
+            "scope": {"type": "string", "enum": ["full", "read", "control", "custom"], "description": "full: everything you can do; read: view only; control: view and start/stop broadcasts; custom: the abilities listed"},
+            "abilities": {"type": "array", "items": {"type": "string"}, "description": "custom: permission keys such as broadcasts.control"},
+            "expires_in_days": {"type": "integer", "minimum": 0, "maximum": 3650, "description": "0 = never"}}},
         "AccountInput": {"type": "object", "required": ["email"], "properties": {
             "name": {"type": "string", "maxLength": 120}, "email": {"type": "string", "format": "email"},
             "password": {"type": "string", "minLength": 12, "writeOnly": True, "description": "Required on create; empty on update keeps it"},
@@ -279,7 +290,7 @@ def operation(verb, path, perm):
     op = {"summary": SUMMARIES.get(key, key), "tags": [path.strip("/").split("/")[0].split("-")[0]]}
     params = [{"name": p, "in": "path", "required": True, "schema": {"type": "string"}} for p in re.findall(r"{(\w+)}", path)]
     if verb != "GET":
-        params.append({"$ref": "#/components/parameters/Csrf"})
+        params.append({"$ref": "#/components/parameters/Csrf"})  # session clients only
     if params:
         op["parameters"] = params
     if key in BODIES:
@@ -320,17 +331,20 @@ def main():
         "info": {"title": "Streamly API", "version": "1.0.0", "description": (
             "Same-origin JSON API used by the Streamly web app. Generated from routes/web.go by "
             "tools/openapi/generate.py.\n\n"
-            "Authentication is the session cookie from `POST /auth/login`. Mutations need the "
+            "Authentication: an API token (`Authorization: Bearer stly_…`, made in Settings → API tokens) "
+            "for scripts, bots and other apps; no cookie or CSRF token is needed with it. The web app "
+            "uses the session cookie from `POST /auth/login`, and its mutations need the "
             "`X-CSRF-TOKEN` header (from `GET /auth/csrf` or any GET response). Every response "
             "body is `{\"data\": …}` or `{\"error\": {code, message, fields?, request_id}}`. "
             "Timestamps are UTC. Rate limits: 600 requests/min per client IP "
             "(`STREAMLY_API_RATE_PER_MINUTE`), login 5/min per IP and email and 20/min per IP.\n\n"
-            "Realtime updates: WebSocket `/ws` (session cookie). Send `{\"type\":\"subscribe\",\"topic\":\"overview\"}`; "
-            "topics are `overview`, `notifications`, `broadcast:<id>`, `broadcast:<id>:logs`, `media`.\n\n"
+            "Realtime updates: WebSocket `/ws` (session cookie or API token header). Send `{\"type\":\"subscribe\",\"topic\":\"overview\"}`; "
+            "topics are `overview`, `notifications`, `broadcast:<id>`, `broadcast:<id>:logs`, `media`. "
+            "Customer accounts subscribe to their own copy: `overview:<user id>` (likewise notifications, sources, media).\n\n"
             "Not under /api/v1: `GET /api/health/live`, `GET /api/health/ready`, `GET /metrics` "
             "(Prometheus, bearer token) and the agent protocol under `/agent/v1`.")},
         "servers": [{"url": "/api/v1"}],
-        "security": [{"session": []}],
+        "security": [{"apiToken": []}, {"session": []}],
         "paths": paths,
         "components": COMPONENTS,
     }

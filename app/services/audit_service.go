@@ -45,6 +45,11 @@ func (s *AuditService) Record(ctx http.Context, e AuditEntry) {
 		CreatedAt:   now,
 	}
 	if ctx != nil {
+		if tokenID, ok := ctx.Value(api.TokenKey).(string); ok && e.ActorType == "user" {
+			// Done with an API token: record the token, keep the user in changes.
+			e.Changes["via_api_token"] = tokenID
+			entry.Changes = e.Changes
+		}
 		entry.IP = optional(api.ClientIP(ctx))
 		entry.UserAgent = optional(ctx.Request().Header("User-Agent"))
 		if id, ok := ctx.Value(api.RequestIDKey).(string); ok {

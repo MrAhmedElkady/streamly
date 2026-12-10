@@ -290,6 +290,26 @@ brought to the output frame rate first, and fixed layers are blended as small
 pre-rendered pictures. On a typical overlay (logo, lower third, text, clock)
 with a 50 fps source, encoding at 720p takes less than half the CPU it did.
 
+### Remote control API
+
+Everything the panel does is in the REST API under `/api/v1`, described in
+[docs/api/openapi.yaml](docs/api/openapi.yaml). For scripts, bots and other
+apps, make a token in **Settings → API tokens** and send it on every request:
+
+```bash
+TOKEN=stly_...
+curl -H "Authorization: Bearer $TOKEN" https://streamly.example.com/api/v1/broadcasts
+curl -X POST -H "Authorization: Bearer $TOKEN" https://streamly.example.com/api/v1/broadcasts/BROADCAST_ID/start
+curl -X POST -H "Authorization: Bearer $TOKEN" https://streamly.example.com/api/v1/broadcasts/BROADCAST_ID/stop
+```
+
+No cookie or CSRF token is needed. A token acts as the user who made it and
+sees the same accounts, limited to its access: **Control broadcasts** (see
+everything, start/stop/restart), **Read only**, or **Full access**. Tokens
+can never create tokens or manage accounts. The secret is shown once and
+only a hash is stored; revoking one stops it immediately. The live-update
+WebSocket `/ws` accepts the same header.
+
 ### Accounts and plans
 
 The first owner is account #1 and sees everything. Under **Accounts** the
