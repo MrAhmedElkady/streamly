@@ -138,6 +138,7 @@ cleans up.
 | `STREAMLY_EGRESS_ALLOW` | Private addresses that sources or destinations may reach. Empty blocks every private range, which is right for most installs. |
 | `STREAMLY_PLAYLIST_MAX_MB` | Largest IPTV playlist the server downloads or accepts as an upload (default 2048). Saved lists are stored in `storage/iptv/`. |
 | `STREAMLY_IPTV_MAX_CONNECTIONS` | Connections Streamly opens at once per IPTV account (default 1). Broadcasts take priority over previews and source checks. Raise it if your plan allows more. |
+| `STREAMLY_SHARE_SOURCES` | Broadcasts of the same network source on one server share a single connection to it (default `true`). |
 | `MAIL_*` | SMTP for email notifications. |
 | `STREAMLY_REPO` | `owner/name` of the GitHub repository releases come from (updates). |
 | `STREAMLY_GITHUB_TOKEN` | Read token for a private repository: update checks and downloads. |

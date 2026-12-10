@@ -30,6 +30,9 @@ type RunSpec struct {
 	// Files are extra local files the pipelines reference (fonts, overlay
 	// text and SVG files); remote nodes need copies.
 	Files []string `json:"files,omitempty"`
+	// ShareInput opens a network source once per node (a relay) and feeds
+	// every encoder that uses it, across runs. See relay.go.
+	ShareInput bool `json:"share_input,omitempty"`
 }
 
 type GroupSpec struct {
@@ -129,8 +132,9 @@ type Engine struct {
 	cfg   Config
 	hooks Hooks
 
-	mu   sync.Mutex
-	runs map[string]*run
+	mu     sync.Mutex
+	runs   map[string]*run
+	relays map[string]*relay // relayKey → open source
 }
 
 type run struct {
@@ -148,6 +152,7 @@ type run struct {
 	lastError    string
 	pending      []ffmpeg.LogLine
 	buffer       []ffmpeg.LogLine
+	sourceErr    string // why the shared source ended, if it did
 	stopping     bool
 	exited       bool
 	done         chan struct{}
@@ -193,7 +198,7 @@ func NewEngine(cfg Config, hooks Hooks) (*Engine, error) {
 			return nil, err
 		}
 	}
-	return &Engine{cfg: cfg, hooks: hooks, runs: map[string]*run{}}, nil
+	return &Engine{cfg: cfg, hooks: hooks, runs: map[string]*run{}, relays: map[string]*relay{}}, nil
 }
 
 // Start launches every encoder group (and pushers). It returns once the
@@ -202,10 +207,23 @@ func (e *Engine) Start(spec RunSpec) (process.Identity, error) {
 	if len(spec.Groups) == 0 {
 		return process.Identity{}, fmt.Errorf("%w: a run needs at least one encoder group", ffmpeg.ErrInvalidSpec)
 	}
+	// A shared source: encoders read the relay on stdin instead of opening
+	// the source themselves (the relay is started below, after validation).
+	var shared *ffmpeg.InputSpec
+	if spec.ShareInput && spec.Groups[0].Pipeline.Input.Type.Shareable() {
+		in := spec.Groups[0].Pipeline.Input
+		if _, err := ffmpeg.BuildRelayArgs(in); err != nil {
+			return process.Identity{}, err
+		}
+		shared = &in
+	}
 	// Build every command first so an invalid spec starts nothing.
 	args := make([][]string, len(spec.Groups))
 	for i := range spec.Groups {
 		g := &spec.Groups[i]
+		if shared != nil && relayKey(g.Pipeline.Input) == relayKey(*shared) {
+			g.Pipeline.Input = ffmpeg.InputSpec{Type: ffmpeg.InputRelay, HasAudio: shared.HasAudio, HasVideo: shared.HasVideo}
+		}
 		g.Pipeline.ProgressFD = 3
 		if len(g.Pushers) > 0 {
 			g.Pipeline.Outputs = []ffmpeg.OutputSpec{{ID: "fanout", URL: "pipe:1", Format: ffmpeg.FormatMPEGTS}}
@@ -251,7 +269,18 @@ func (e *Engine) Start(spec RunSpec) (process.Identity, error) {
 
 	var first process.Identity
 	for i := range spec.Groups {
-		enc, err := r.startEncoder(spec.Groups[i], args[i], i)
+		var stdin *os.File
+		if spec.Groups[i].Pipeline.Input.Type == ffmpeg.InputRelay {
+			var err error
+			if stdin, err = e.subscribe(*shared, spec.Env, r, fmt.Sprintf("%s/%d", spec.RunID, i)); err != nil {
+				r.abort()
+				e.mu.Lock()
+				delete(e.runs, spec.RunID)
+				e.mu.Unlock()
+				return process.Identity{}, err
+			}
+		}
+		enc, err := r.startEncoder(spec.Groups[i], args[i], i, stdin)
 		if err != nil {
 			r.abort()
 			e.mu.Lock()
@@ -268,7 +297,7 @@ func (e *Engine) Start(spec RunSpec) (process.Identity, error) {
 	return first, nil
 }
 
-func (r *run) startEncoder(g GroupSpec, args []string, index int) (*encoder, error) {
+func (r *run) startEncoder(g GroupSpec, args []string, index int, stdin *os.File) (*encoder, error) {
 	enc := &encoder{group: g}
 	tag := ""
 	if len(r.spec.Groups) > 1 {
@@ -276,6 +305,10 @@ func (r *run) startEncoder(g GroupSpec, args []string, index int) (*encoder, err
 	}
 	var progressLines []string
 	spec := process.Spec{RunID: r.spec.RunID, Node: r.e.cfg.NodeID, Path: r.e.cfg.FFmpegPath, Args: args, Env: r.spec.Env}
+	if stdin != nil {
+		spec.Stdin = stdin
+		defer stdin.Close() // the child holds its own copy
+	}
 
 	var stdoutR, stdoutW *os.File
 	if len(g.Pushers) > 0 {
@@ -362,6 +395,7 @@ func (e *Engine) StopAll(ctx context.Context) {
 			r.abort()
 		}
 	}
+	e.stopRelays()
 }
 
 func (e *Engine) Snapshot(runID string) (Snapshot, bool) {
@@ -385,6 +419,12 @@ func (e *Engine) Active() []Snapshot {
 }
 
 func (e *Engine) IsTracked(runID string) bool {
+	if strings.HasPrefix(runID, RelayIDPrefix) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		rl := e.relays[strings.TrimPrefix(runID, RelayIDPrefix)]
+		return rl != nil
+	}
 	r := e.get(runID)
 	return r != nil && !r.isExited()
 }
@@ -548,6 +588,7 @@ func (r *run) waitExit() {
 	for _, p := range pushers {
 		p.stop(r.e.cfg.StopGrace)
 	}
+	r.e.releaseRun(r.spec.RunID)
 
 	r.mu.Lock()
 	r.exited = true
@@ -555,6 +596,9 @@ func (r *run) waitExit() {
 		RunID: r.spec.RunID, BroadcastID: r.spec.BroadcastID,
 		Requested: stopping || exit.Requested, WentLive: r.liveAt != nil,
 		ExitCode: exit.Code, Signal: exit.Signal, LastError: r.lastError,
+	}
+	if r.sourceErr != "" && !report.Requested {
+		report.LastError = r.sourceErr // the encoder only saw its input end
 	}
 	if r.liveAt != nil {
 		report.Uptime = time.Since(*r.liveAt)
@@ -601,9 +645,16 @@ func (r *run) abort() {
 	for _, p := range pushers {
 		p.stop(0)
 	}
+	r.e.releaseRun(r.spec.RunID)
 	if f != nil && len(encs) == 0 {
 		f.Close()
 	}
+}
+
+func (r *run) setSourceError(msg string) {
+	r.mu.Lock()
+	r.sourceErr = msg
+	r.mu.Unlock()
 }
 
 func (r *run) isExited() bool {

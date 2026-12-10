@@ -30,6 +30,25 @@ type connHolder struct {
 	kind string
 	name string
 	stop func() // previews: stops the process (set by the holder)
+	// share, for broadcasts, names the one connection several runs read
+	// together (same stream on the same server, through a source relay).
+	share string
+}
+
+// slot is the connection a holder uses: holders with the same share use one.
+func (h *connHolder) slot() string {
+	if h.share != "" {
+		return "share:" + h.share
+	}
+	return "id:" + h.id
+}
+
+func slotCount(list []*connHolder) int {
+	seen := map[string]bool{}
+	for _, h := range list {
+		seen[h.slot()] = true
+	}
+	return len(seen)
 }
 
 type iptvGuard struct {
@@ -76,6 +95,13 @@ func AccountKey(raw string) string {
 // previews in its way; anything else fails with a ConflictError naming who
 // holds the account. The returned release is safe to call more than once.
 func (g *iptvGuard) Acquire(rawURL, kind, id, name string, stop func()) (func(), error) {
+	return g.AcquireShared(rawURL, kind, id, name, "", stop)
+}
+
+// AcquireShared is Acquire for a holder that can share its connection:
+// holders with the same non-empty share key (one stream relayed on one
+// server) count as one connection.
+func (g *iptvGuard) AcquireShared(rawURL, kind, id, name, share string, stop func()) (func(), error) {
 	key := AccountKey(rawURL)
 	if key == "" {
 		return func() {}, nil
@@ -88,19 +114,30 @@ func (g *iptvGuard) Acquire(rawURL, kind, id, name string, stop func()) (func(),
 			return g.releaser(key, id), nil
 		}
 	}
+	if share != "" {
+		for _, h := range list {
+			if h.share == share { // rides on a connection already open
+				g.held[key] = append(list, &connHolder{id: id, kind: kind, name: name, stop: stop, share: share})
+				g.mu.Unlock()
+				return g.releaser(key, id), nil
+			}
+		}
+	}
 	var evict []*connHolder
-	if len(list) >= g.limit() {
+	if slotCount(list) >= g.limit() {
 		if kind != ConnBroadcast {
 			holder := list[0]
 			g.mu.Unlock()
 			return nil, &ConflictError{Message: busyMessage(holder, g.limit())}
 		}
+		used := slotCount(list)
 		for _, h := range list {
-			if h.kind != ConnBroadcast && len(list)-len(evict) >= g.limit() {
+			if h.kind != ConnBroadcast && used >= g.limit() {
 				evict = append(evict, h)
+				used-- // previews and checks never share
 			}
 		}
-		if len(list)-len(evict) >= g.limit() {
+		if used >= g.limit() {
 			holder := list[0]
 			g.mu.Unlock()
 			return nil, &ConflictError{Message: busyMessage(holder, g.limit())}
@@ -113,7 +150,7 @@ func (g *iptvGuard) Acquire(rawURL, kind, id, name string, stop func()) (func(),
 		}
 		list = kept
 	}
-	g.held[key] = append(list, &connHolder{id: id, kind: kind, name: name, stop: stop})
+	g.held[key] = append(list, &connHolder{id: id, kind: kind, name: name, stop: stop, share: share})
 	g.mu.Unlock()
 	for _, h := range evict {
 		if h.stop != nil {
@@ -182,5 +219,5 @@ func busyMessage(h *connHolder, limit int) string {
 	if limit > 1 {
 		conns = fmt.Sprintf("%d connections", limit)
 	}
-	return fmt.Sprintf("This IPTV account allows %s at a time, and %s is using it. Stop it first, or raise STREAMLY_IPTV_MAX_CONNECTIONS if your plan allows more.", conns, who)
+	return fmt.Sprintf("This IPTV account allows %s at a time, and %s is using it. Broadcasts of the same channel on the same server share one connection; for another channel, stop it first or raise STREAMLY_IPTV_MAX_CONNECTIONS if your plan allows more.", conns, who)
 }

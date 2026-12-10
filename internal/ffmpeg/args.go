@@ -17,7 +17,16 @@ const (
 	InputFile InputType = "file"
 	// InputConcat plays a concat list file (playlist of local files).
 	InputConcat InputType = "concat"
+	// InputRelay reads MPEG-TS from stdin: a source relay that opened the
+	// real source once and feeds every encoder using it (URL is ignored).
+	InputRelay InputType = "relay"
 )
+
+// Shareable reports whether a source of this type can be opened once and
+// shared by several encoders (network inputs; files keep their own offset).
+func (t InputType) Shareable() bool {
+	return t == InputHLS || t == InputRTMP || t == InputSRT
+}
 
 // InputSpec describes the source. URL must already be validated (scheme,
 // SSRF policy) by the caller; this package only checks it is well-formed.
@@ -293,6 +302,10 @@ func inputArgs(in InputSpec) ([]string, error) {
 			args = append(args, "-stream_loop", "-1")
 		}
 		in.ForceRealtime = true
+	case InputRelay:
+		// Live packets arrive at real time already; no -re.
+		args = append(args, "-protocol_whitelist", "pipe", "-thread_queue_size", "1024", "-f", "mpegts", "-i", "pipe:0")
+		return args, nil
 	default:
 		return nil, fmt.Errorf("%w: unknown input type %q", ErrInvalidSpec, in.Type)
 	}
@@ -300,6 +313,25 @@ func inputArgs(in InputSpec) ([]string, error) {
 		args = append(args, "-re")
 	}
 	args = append(args, "-i", in.URL)
+	return args, nil
+}
+
+// BuildRelayArgs opens a network source once and remuxes its first video and
+// first audio stream, without re-encoding, to MPEG-TS on stdout. Encoders
+// read it with InputRelay, so they keep mapping 0:v:0 and 0:a:0.
+func BuildRelayArgs(in InputSpec) ([]string, error) {
+	if !in.Type.Shareable() {
+		return nil, fmt.Errorf("%w: only network sources can be relayed", ErrInvalidSpec)
+	}
+	in.ForceRealtime = false
+	ia, err := inputArgs(in)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"-hide_banner", "-nostdin", "-loglevel", "level+info", "-nostats"}
+	args = append(args, ia...)
+	args = append(args, "-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-sn", "-dn",
+		"-f", "mpegts", "-mpegts_flags", "+resend_headers", "-flush_packets", "1", "pipe:1")
 	return args, nil
 }
 

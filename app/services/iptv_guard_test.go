@@ -57,3 +57,29 @@ func TestGuardOneConnectionPerAccount(t *testing.T) {
 	g.ReleaseID("run2")
 	assert.Empty(t, g.held["x.com|bob"])
 }
+
+func TestGuardSharedBroadcastsUseOneConnection(t *testing.T) {
+	g := &iptvGuard{held: map[string][]*connHolder{}}
+	a := "http://x.com/live/bob/secret/1.ts"
+	b := "http://x.com/live/bob/secret/2.ts"
+	shareA := "local\x00" + a
+
+	_, err := g.AcquireShared(a, ConnBroadcast, "run1", "Studio 1", shareA, nil)
+	require.NoError(t, err)
+	// Same channel, same server: rides on the open connection.
+	_, err = g.AcquireShared(a, ConnBroadcast, "run2", "Studio 2", shareA, nil)
+	require.NoError(t, err)
+	// Same channel on another server, or another channel: a second connection.
+	_, err = g.AcquireShared(a, ConnBroadcast, "run3", "Remote", "node2\x00"+a, nil)
+	assert.ErrorContains(t, err, "Studio 1")
+	_, err = g.AcquireShared(b, ConnBroadcast, "run4", "Other", "local\x00"+b, nil)
+	assert.Error(t, err)
+
+	// The connection stays held until both runs end.
+	g.ReleaseID("run1")
+	_, err = g.Acquire(b, ConnPreview, "preview:2", "", nil)
+	assert.Error(t, err)
+	g.ReleaseID("run2")
+	_, err = g.AcquireShared(b, ConnBroadcast, "run4", "Other", "local\x00"+b, nil)
+	assert.NoError(t, err)
+}

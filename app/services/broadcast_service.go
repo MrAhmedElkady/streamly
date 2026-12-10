@@ -17,6 +17,7 @@ import (
 
 	"github.com/goravel/framework/contracts/database/orm"
 	"github.com/goravel/framework/support/carbon"
+	"github.com/spf13/cast"
 
 	"streamly/app/facades"
 	"streamly/app/models"
@@ -610,9 +611,19 @@ func (s *BroadcastService) start(id, trigger, userID string, attempt int) (*mode
 	s.publishStatus(id, string(broadcast.Starting), run)
 
 	// One connection per IPTV account: this run takes it (previews on the
-	// same account stop); another broadcast on it blocks the start.
+	// same account stop). Another broadcast of the same stream on the same
+	// server shares it through the engine's source relay; any other
+	// broadcast on the account blocks the start.
 	if full, ferr := s.sources.FullURL(src); ferr == nil {
-		_, err = IPTVGuard().Acquire(full, ConnBroadcast, run.ID, b.Name, nil)
+		share := ""
+		if ShareSources() && ffmpeg.InputType(src.Type).Shareable() {
+			node := target
+			if node == "" {
+				node = s.p.LocalServerID()
+			}
+			share = strings.Join([]string{node, full, src.Options.UserAgent, src.Options.Referer}, "\x00")
+		}
+		_, err = IPTVGuard().AcquireShared(full, ConnBroadcast, run.ID, b.Name, share, nil)
 	}
 	var spec broadcast.RunSpec
 	if err == nil {
@@ -759,7 +770,7 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 		}
 	}
 
-	spec := broadcast.RunSpec{RunID: runID, BroadcastID: b.ID, Secrets: secrets}
+	spec := broadcast.RunSpec{RunID: runID, BroadcastID: b.ID, Secrets: secrets, ShareInput: ShareSources()}
 
 	var compiled *overlay.Compiled
 	if b.OverlayTemplateID != nil {
@@ -835,6 +846,12 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 	}
 	spec.Env = env
 	return spec, nil
+}
+
+// ShareSources reports whether broadcasts of the same network source on one
+// server share a single connection (STREAMLY_SHARE_SOURCES, default on).
+func ShareSources() bool {
+	return cast.ToBool(facades.Config().Env("STREAMLY_SHARE_SOURCES", true))
 }
 
 func (s *BroadcastService) overlayLabels(templateID string, live map[string]string) map[string]string {

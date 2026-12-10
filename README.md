@@ -229,6 +229,15 @@ starting one stops a preview of the same account first. A preview or a
 source check while a broadcast uses the account is refused with a message
 saying which broadcast holds it.
 
+**Several broadcasts from one source.** Broadcasts of the same network source
+(the same IPTV channel, HLS, RTMP or SRT link) on the same server share one
+connection: the server opens the source once and feeds every broadcast's
+encoder from it, so each broadcast keeps its own Studio overlays, profile and
+destinations. Stopping one leaves the others on air; the shared connection
+closes a few seconds after the last one stops. If the source drops, every
+broadcast on it reconnects as usual. Set `STREAMLY_SHARE_SOURCES=false` to
+give each broadcast its own connection again.
+
 If the provider refuses a connection with HTTP 458 (or 456), the account's
 connections are all in use by another player, app or broadcast; the error
 says so.

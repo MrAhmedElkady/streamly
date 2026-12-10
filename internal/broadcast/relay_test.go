@@ -1,0 +1,145 @@
+package broadcast
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"streamly/internal/ffmpeg"
+)
+
+// liveSource serves an endless real-time MPEG-TS stream over HTTP, like an
+// IPTV channel, and counts how many connections it was opened with.
+func liveSource(t *testing.T) (*httptest.Server, *atomic.Int32, *atomic.Int32) {
+	t.Helper()
+	if _, err := exec.LookPath("ffmpeg"); err != nil || testing.Short() {
+		t.Skip("needs ffmpeg")
+	}
+	var total, open atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		total.Add(1)
+		open.Add(1)
+		defer open.Add(-1)
+		cmd := exec.CommandContext(r.Context(), "ffmpeg", "-hide_banner", "-loglevel", "error", "-re",
+			"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440",
+			"-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-c:a", "aac", "-f", "mpegts", "pipe:1")
+		out, err := cmd.StdoutPipe()
+		if err != nil || cmd.Start() != nil {
+			return
+		}
+		w.Header().Set("Content-Type", "video/mp2t")
+		_, _ = io.Copy(flushWriter{w}, out)
+		_ = cmd.Wait()
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &total, &open
+}
+
+type flushWriter struct{ w http.ResponseWriter }
+
+func (f flushWriter) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	f.w.(http.Flusher).Flush()
+	return n, err
+}
+
+func liveSpec(runID, url string) RunSpec {
+	return RunSpec{
+		RunID: runID, BroadcastID: "b-" + runID, ShareInput: true,
+		Groups: []GroupSpec{{Key: "test", Pipeline: ffmpeg.PipelineSpec{
+			Input:   ffmpeg.InputSpec{Type: ffmpeg.InputHLS, URL: url, HasAudio: true, HasVideo: true},
+			Profile: testProfile(),
+			Outputs: []ffmpeg.OutputSpec{{ID: "null", URL: "pipe:1", Format: ffmpeg.FormatMPEGTS}},
+		}}},
+		Env: os.Environ(),
+	}
+}
+
+func (r *recorder) isLive(runID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Contains(r.live, runID)
+}
+
+// TestRelaySharesOneSourceConnection: two broadcasts of the same source on
+// one server open it once; stopping one leaves the other on air; the relay
+// closes after the last one leaves.
+func TestRelaySharesOneSourceConnection(t *testing.T) {
+	src, total, open := liveSource(t)
+	old := RelayLinger
+	RelayLinger = 500 * time.Millisecond
+	t.Cleanup(func() { RelayLinger = old })
+
+	rec := newRecorder()
+	e, err := NewEngine(Config{StopGrace: 3 * time.Second}, rec)
+	require.NoError(t, err)
+
+	_, err = e.Start(liveSpec("run-a", src.URL+"/live/user/pass/1.ts"))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return rec.isLive("run-a") }, 20*time.Second, 100*time.Millisecond, "A goes live")
+
+	_, err = e.Start(liveSpec("run-b", src.URL+"/live/user/pass/1.ts"))
+	require.NoError(t, err)
+	if !assert.Eventually(t, func() bool { return rec.isLive("run-b") }, 20*time.Second, 100*time.Millisecond, "B goes live") {
+		rec.mu.Lock()
+		for _, l := range rec.logs {
+			t.Log(l.Level, l.Message)
+		}
+		rec.mu.Unlock()
+		t.FailNow()
+	}
+	assert.EqualValues(t, 1, total.Load(), "one connection to the source for both runs")
+	assert.Equal(t, 1, e.RelayCount())
+	assert.True(t, e.IsTracked(RelayIDPrefix+relayKey(liveSpec("x", src.URL+"/live/user/pass/1.ts").Groups[0].Pipeline.Input)),
+		"the relay process is not an orphan")
+
+	require.NoError(t, e.Stop("run-a"))
+	rep := <-rec.exits
+	assert.Equal(t, "run-a", rep.RunID)
+	time.Sleep(2 * time.Second)
+	assert.True(t, e.IsTracked("run-b"), "B keeps going after A stops")
+	assert.EqualValues(t, 1, open.Load(), "the connection stays open for B")
+
+	require.NoError(t, e.Stop("run-b"))
+	<-rec.exits
+	require.Eventually(t, func() bool { return e.RelayCount() == 0 && open.Load() == 0 }, 10*time.Second, 100*time.Millisecond,
+		"the relay closes after the last run")
+	assert.EqualValues(t, 1, total.Load())
+}
+
+// TestRelaySourceFailureEndsRuns: when the source drops, every run on it
+// exits (and recovers on its own) with the source's error, not "end of input".
+func TestRelaySourceFailureEndsRuns(t *testing.T) {
+	src, _, _ := liveSource(t)
+	rec := newRecorder()
+	e, err := NewEngine(Config{StopGrace: 3 * time.Second}, rec)
+	require.NoError(t, err)
+
+	_, err = e.Start(liveSpec("run-a", src.URL+"/s.ts"))
+	require.NoError(t, err)
+	_, err = e.Start(liveSpec("run-b", src.URL+"/s.ts"))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return rec.isLive("run-a") && rec.isLive("run-b") }, 20*time.Second, 100*time.Millisecond)
+
+	src.CloseClientConnections()
+	src.Close()
+	for range 2 {
+		select {
+		case rep := <-rec.exits:
+			assert.False(t, rep.Requested)
+			assert.NotEmpty(t, rep.LastError)
+		case <-time.After(40 * time.Second):
+			t.Fatal("runs did not end when the source dropped")
+		}
+	}
+	require.Eventually(t, func() bool { return e.RelayCount() == 0 }, 5*time.Second, 100*time.Millisecond)
+}
