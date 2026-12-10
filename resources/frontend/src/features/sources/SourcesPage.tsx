@@ -70,7 +70,7 @@ function SourceTable({ sources, canManage, onEdit }: { sources: Source[]; canMan
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-surface">
       <PlayerDialog title={playing?.name ?? ''} src={playing ? `/api/v1/sources/${playing.id}/preview/index.m3u8` : null} onClose={() => setPlaying(null)} />
-      <table className="w-full text-[0.8125rem] sm:min-w-[36rem]">
+      <table className="table-cards w-full text-[0.8125rem] sm:min-w-[36rem]">
         <thead>
           <tr className="border-b border-border text-left text-xs text-muted-foreground">
             <th className="px-4 py-2.5 font-medium">Name</th>

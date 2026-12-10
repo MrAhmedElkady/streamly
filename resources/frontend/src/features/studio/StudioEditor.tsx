@@ -1,4 +1,4 @@
-import { ChevronLeft, Grid2x2Check, Loader2, Radio, Redo2, ScanEye, SlidersHorizontal, Undo2 } from 'lucide-react'
+import { ChevronLeft, Grid2x2Check, Layers, Loader2, Radio, Redo2, ScanEye, SlidersHorizontal, Undo2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useBlocker, useParams } from 'react-router'
 import { toast } from 'sonner'
@@ -65,7 +65,7 @@ function Editor({ templateId, description }: { templateId: string; description: 
   const images = useImages()
   const sources = useSources()
   const [startedAt] = useState(() => Date.now())
-  const [side, setSide] = useState<'properties' | 'onair'>('properties')
+  const [side, setSide] = useState<'properties' | 'layers' | 'onair'>('properties')
   const broadcasts = useBroadcasts()
   const liveCount = (broadcasts.data ?? []).filter((b) => b.overlay_template_id === templateId && isActive(b.status)).length
   const [preview, setPreview] = useState<{ url: string | null; loading: boolean; error?: string } | null>(null)
@@ -131,19 +131,19 @@ function Editor({ templateId, description }: { templateId: string; description: 
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2">
         <Button asChild variant="ghost" size="icon-sm" aria-label="Back to overlays"><Link to="/studio"><ChevronLeft /></Link></Button>
-        <Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Overlay name" className="h-8 w-56 border-transparent bg-transparent font-medium hover:border-input" disabled={!canManage} />
-        <span className={cn('text-xs', dirty ? 'text-status-warn' : 'text-subtle-foreground')}>{dirty ? 'Unsaved changes' : 'Saved'}</span>
-        <div className="ml-auto flex flex-wrap items-center gap-1">
+        <Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Overlay name" className="h-8 min-w-0 flex-1 border-transparent bg-transparent font-medium hover:border-input sm:w-56 sm:flex-none" disabled={!canManage} />
+        <span className={cn('text-xs', dirty ? 'text-status-warn' : 'text-subtle-foreground')}>{dirty ? 'Unsaved' : 'Saved'}<span className="hidden sm:inline">{dirty ? ' changes' : ''}</span></span>
+        <div className="flex w-full flex-wrap items-center gap-1 sm:ml-auto sm:w-auto">
           <Button variant="ghost" size="icon-sm" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}><Undo2 /></Button>
           <Button variant="ghost" size="icon-sm" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}><Redo2 /></Button>
           <Button variant="ghost" size="icon-sm" aria-label="Safe area guides" title="Title and action safe areas" aria-pressed={showSafe}
             className={cn(showSafe && 'text-brand')} onClick={toggleSafeArea}><Grid2x2Check /></Button>
           <select aria-label="Preview background" value={bgSource ?? ''} onChange={(e) => setBackgroundSource(e.target.value || null)}
-            className="h-8 max-w-44 rounded-md border border-input bg-surface-sunken/60 px-2 text-xs">
+            className="h-8 min-w-0 flex-1 rounded-md border border-input bg-surface-sunken/60 px-2 text-xs sm:max-w-44 sm:flex-none">
             <option value="">Checkerboard background</option>
             {sources.data?.map((s) => <option key={s.id} value={s.id}>Source: {s.name}</option>)}
           </select>
-          <Button variant="outline" size="sm" onClick={runPreview} title="Render this frame with FFmpeg to check the real output"><ScanEye /> Check with FFmpeg</Button>
+          <Button variant="outline" size="sm" onClick={runPreview} title="Render this frame with FFmpeg to check the real output"><ScanEye /> <span className="hidden sm:inline">Check with FFmpeg</span><span className="sm:hidden">Check</span></Button>
           {canManage && (
             <Button size="sm" onClick={onSave} disabled={save.isPending || !dirty}>
               {save.isPending && <Loader2 className="animate-spin" />} Save
@@ -152,24 +152,32 @@ function Editor({ templateId, description }: { templateId: string; description: 
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1">
+      {/* Phones: canvas on top, panels underneath, the page scrolls.
+          From md: canvas in the middle, panels at the sides. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden">
         <aside className="hidden w-64 shrink-0 border-r border-border bg-surface lg:block"><LayersPanel /></aside>
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex h-[min(46dvh,22rem)] shrink-0 flex-col md:h-auto md:min-w-0 md:flex-1 md:shrink">
           <Stage assets={assets} backgroundSourceId={bgSource} startedAt={startedAt} />
           <TimelineBar />
         </div>
-        <aside className="flex w-80 shrink-0 flex-col border-l border-border bg-surface">
-          <div role="tablist" aria-label="Side panel" className="flex shrink-0 gap-1 border-b border-border px-2 py-1.5">
-            {(['properties', 'onair'] as const).map((t) => (
+        <aside className="flex w-full shrink-0 flex-col border-t border-border bg-surface md:w-80 md:border-t-0 md:border-l">
+          <div role="tablist" aria-label="Side panel" className="sticky top-0 z-10 flex shrink-0 gap-1 border-b border-border bg-surface px-2 py-1.5">
+            {(['layers', 'properties', 'onair'] as const).map((t) => (
               <button key={t} type="button" role="tab" aria-selected={side === t} onClick={() => setSide(t)}
-                className={cn('flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors',
+                className={cn('flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors md:py-1',
+                  t === 'layers' && 'lg:hidden',
                   side === t ? 'bg-surface-raised text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground')}>
-                {t === 'properties' ? <><SlidersHorizontal className="size-3.5" /> Properties</> : <><Radio className="size-3.5" /> On air{liveCount > 0 && <span className="size-1.5 rounded-full bg-status-live" />}</>}
+                {t === 'layers' ? <><Layers className="size-3.5" /> Layers</>
+                  : t === 'properties' ? <><SlidersHorizontal className="size-3.5" /> Properties</>
+                  : <><Radio className="size-3.5" /> On air{liveCount > 0 && <span className="size-1.5 rounded-full bg-status-live" />}</>}
               </button>
             ))}
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto" role="tabpanel">
-            {side === 'properties' ? <PropertiesPanel /> : <OnAirPanel templateId={templateId} />}
+          <div className="md:min-h-0 md:flex-1 md:overflow-y-auto" role="tabpanel">
+            {/* Wide screens show layers on the left, so this tab shows properties there. */}
+            {side === 'layers' ? <><div className="lg:hidden"><LayersPanel /></div><div className="hidden lg:block"><PropertiesPanel /></div></> : null}
+            {side === 'properties' ? <PropertiesPanel /> : null}
+            {side === 'onair' ? <OnAirPanel templateId={templateId} /> : null}
           </div>
         </aside>
       </div>

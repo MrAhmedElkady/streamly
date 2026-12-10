@@ -38,6 +38,7 @@ export function SchedulesPage() {
   const broadcasts = useBroadcasts()
   const canManage = useCan('schedules.manage')
   const [editing, setEditing] = useState<Schedule | null | undefined>(undefined)
+  const [picked, setPicked] = useState(() => new Date()) // phones: the day listed under the calendar
   const del = useDeleteSchedule()
   const names = new Map((broadcasts.data ?? []).map((b) => [b.id, b.name]))
 
@@ -72,9 +73,15 @@ export function SchedulesPage() {
               {days.map((d) => {
                 const items = (occ.data ?? []).filter((o) => isSameDay(parseTime(o.start), d))
                 return (
-                  <div key={d.toISOString()} className={cn('min-h-24 border-r border-b border-border p-1.5 [&:nth-child(7n)]:border-r-0', !isSameMonth(d, month) && 'bg-surface-sunken/50')}>
+                  <div key={d.toISOString()} role="button" tabIndex={-1} onClick={() => setPicked(d)}
+                    className={cn('min-h-12 border-r border-b border-border p-1 [&:nth-child(7n)]:border-r-0 sm:min-h-24 sm:cursor-default sm:p-1.5',
+                      !isSameMonth(d, month) && 'bg-surface-sunken/50', isSameDay(d, picked) && 'max-sm:bg-accent')}>
                     <p className={cn('tabular mb-1 text-xs', isSameDay(d, new Date()) ? 'inline-grid size-5 place-items-center rounded-full bg-brand text-primary-foreground' : 'text-muted-foreground')}>{format(d, 'd')}</p>
-                    <ul className="space-y-0.5">
+                    {/* Phones: a dot per run; the list below shows the picked day. */}
+                    <div className="flex flex-wrap gap-0.5 sm:hidden" aria-hidden>
+                      {items.slice(0, 3).map((o, i) => <span key={i} className={cn('size-1.5 rounded-full', o.enabled ? 'bg-brand' : 'bg-subtle-foreground')} />)}
+                    </div>
+                    <ul className="hidden space-y-0.5 sm:block">
                       {items.slice(0, 4).map((o, i) => (
                         <li key={i} title={`${o.broadcast_name} at ${format(parseTime(o.start), 'HH:mm')}`}
                           className={cn('truncate rounded px-1 py-0.5 text-2xs', o.enabled ? 'bg-brand-soft text-foreground' : 'bg-surface-raised text-subtle-foreground line-through')}>
@@ -87,6 +94,7 @@ export function SchedulesPage() {
                 )
               })}
             </div>
+            <DayAgenda day={picked} items={(occ.data ?? []).filter((o) => isSameDay(parseTime(o.start), picked))} />
           </section>
 
           <section aria-labelledby="sched-list" className="h-fit rounded-lg border border-border bg-surface">
@@ -125,6 +133,25 @@ export function SchedulesPage() {
       </Page>
       <ScheduleDialog schedule={editing} onClose={() => setEditing(undefined)} />
     </>
+  )
+}
+
+/** Phones: the runs of the day tapped in the calendar. */
+function DayAgenda({ day, items }: { day: Date; items: { broadcast_name: string; start: string; enabled: boolean }[] }) {
+  return (
+    <div className="sm:hidden">
+      <p className="px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground">{format(day, 'EEEE d MMMM')}</p>
+      {items.length === 0 ? <p className="px-4 pb-4 text-sm text-subtle-foreground">Nothing scheduled.</p> : (
+        <ul className="pb-2">
+          {items.map((o, i) => (
+            <li key={i} className={cn('flex items-center gap-3 px-4 py-2 text-sm', !o.enabled && 'text-subtle-foreground line-through')}>
+              <span className="tabular w-12 shrink-0 text-muted-foreground">{format(parseTime(o.start), 'HH:mm')}</span>
+              <span className="truncate">{o.broadcast_name}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
 

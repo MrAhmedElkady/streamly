@@ -25,7 +25,7 @@ export function SettingsPage() {
       <PageHeader title="Settings" description="Appearance is saved in this browser; everything else applies to the whole installation." />
       <Page>
         <Tabs defaultValue="appearance" className="gap-6">
-          <TabsList className="flex-wrap">
+          <TabsList>
             <TabsTrigger value="appearance">Appearance</TabsTrigger>
             {canManage && <TabsTrigger value="general">General</TabsTrigger>}
             {canManage && <TabsTrigger value="defaults">Broadcast defaults</TabsTrigger>}

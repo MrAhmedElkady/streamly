@@ -194,3 +194,53 @@
 @utility tabular {
   font-variant-numeric: tabular-nums;
 }
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* ---- Phones ----------------------------------------------------------- */
+@media (max-width: 639px) {
+  :root {
+    --gutter: 1rem;
+    /* Fingers, not pointers: taller rows and controls. */
+    --row-h: 3rem;
+  }
+  /* Inputs under 16px make iOS zoom the page on focus. */
+  input, select, textarea {
+    font-size: 16px !important;
+  }
+
+  /* Tables become stacked rows: the first cell takes the full width, the
+     rest (status, numbers, actions) flow underneath, actions on the right.
+     Columns hidden on small screens stay hidden. Add .table-cards to a table. */
+  .table-cards {
+    min-width: 0 !important;
+  }
+  .table-cards thead {
+    display: none;
+  }
+  .table-cards tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.75rem;
+    height: auto;
+    padding: 0.75rem 1rem;
+  }
+  .table-cards tbody td:not(.hidden) {
+    display: block;
+    padding: 0;
+    max-width: none;
+  }
+  .table-cards tbody td:first-child {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .table-cards tbody td:last-child:not(:first-child) {
+    margin-left: auto;
+  }
+}

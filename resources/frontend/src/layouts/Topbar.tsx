@@ -1,5 +1,4 @@
-import { LogOut, Menu, Monitor, Moon, Sun } from 'lucide-react'
-import { useState } from 'react'
+import { LogOut, Monitor, Moon, Sun } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import { HouseClock } from '@/components/HouseClock'
 import { Wordmark } from '@/components/Wordmark'
@@ -9,13 +8,11 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { useLogout, useSession } from '@/features/auth/api'
 import { NotificationBell } from '@/features/notifications/NotificationBell'
 import { useSystemTally, type TallyState } from '@/hooks/use-system-tally'
 import { cn } from '@/lib/utils'
 import { usePreferences, type ThemePreference } from '@/stores/preferences'
-import { SidebarNav } from './Sidebar'
 
 const TALLY: Record<TallyState, { bar: string; label: string }> = {
   live: { bar: 'bg-status-live', label: 'On air' },
@@ -31,34 +28,22 @@ export function TallyStrip() {
 }
 
 export function Topbar() {
-  const [mobileOpen, setMobileOpen] = useState(false)
   const tally = useSystemTally()
 
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-surface px-3 md:px-5">
-      <Button variant="ghost" size="icon-sm" className="md:hidden" aria-label="Open navigation" onClick={() => setMobileOpen(true)}>
-        <Menu />
-      </Button>
-      <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-        <SheetContent side="left" className="w-64 gap-0 bg-surface p-0">
-          <SheetTitle className="flex h-12 items-center border-b border-border px-4">
-            <Wordmark />
-          </SheetTitle>
-          <SidebarNav collapsed={false} onNavigate={() => setMobileOpen(false)} />
-        </SheetContent>
-      </Sheet>
-
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <span className={cn('size-2 rounded-full', TALLY[tally.state].bar)} aria-hidden />
-        <span>{TALLY[tally.state].label}</span>
-        <span className="tabular text-subtle-foreground">{tally.live} live</span>
+      <span className="md:hidden"><Wordmark compact /></span>
+      <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+        <span className={cn('size-2 shrink-0 rounded-full', TALLY[tally.state].bar)} aria-hidden />
+        <span className="truncate">{TALLY[tally.state].label}</span>
+        <span className="tabular shrink-0 text-subtle-foreground">{tally.live} live</span>
       </div>
 
       <div className="ml-auto flex items-center gap-1 sm:gap-3">
         <HouseClock showDate className="hidden text-[0.8125rem] font-medium sm:block" />
         <div className="hidden h-5 w-px bg-border sm:block" />
         <NotificationBell />
-        <ThemeMenu />
+        <span className="hidden sm:contents"><ThemeMenu /></span>
         <UserMenu />
       </div>
     </header>
@@ -84,6 +69,23 @@ function ThemeMenu() {
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+/** Theme choices inside the account menu, for phones (no room for the theme button). */
+function ThemeChoices() {
+  const theme = usePreferences((s) => s.theme)
+  const setTheme = usePreferences((s) => s.setTheme)
+  return (
+    <div className="sm:hidden">
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Theme</DropdownMenuLabel>
+      <DropdownMenuRadioGroup value={theme} onValueChange={(v) => setTheme(v as ThemePreference)}>
+        <DropdownMenuRadioItem value="dark"><Moon /> Dark</DropdownMenuRadioItem>
+        <DropdownMenuRadioItem value="light"><Sun /> Light</DropdownMenuRadioItem>
+        <DropdownMenuRadioItem value="system"><Monitor /> System</DropdownMenuRadioItem>
+      </DropdownMenuRadioGroup>
+    </div>
   )
 }
 
@@ -115,6 +117,7 @@ function UserMenu() {
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => navigate('/settings')}>Settings</DropdownMenuItem>
+        <ThemeChoices />
         <DropdownMenuItem
           onSelect={() => logout.mutate(undefined, { onSettled: () => navigate('/login', { replace: true }) })}
         >

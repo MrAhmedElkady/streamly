@@ -39,11 +39,11 @@ export function AnalyticsPage() {
         title="Analytics"
         description="Streaming time, reliability and server load over the period you choose."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <ToggleGroup type="single" variant="outline" size="sm" value={range} onValueChange={(v) => v && setRange(v as keyof typeof RANGES)} aria-label="Period">
               {[['1', '24 h'], ['7', '7 days'], ['30', '30 days'], ['90', '90 days']].map(([v, l]) => <ToggleGroupItem key={v} value={v} className="px-3 text-xs">{l}</ToggleGroupItem>)}
             </ToggleGroup>
-            <Button variant="outline" size="sm" asChild><a href={`/api/v1/analytics/runs.csv?${qs}`}><Download /> Export runs (CSV)</a></Button>
+            <Button variant="outline" size="sm" asChild><a href={`/api/v1/analytics/runs.csv?${qs}`}><Download /> Export<span className="hidden sm:inline"> runs (CSV)</span></a></Button>
           </div>
         }
       />

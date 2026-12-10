@@ -129,7 +129,7 @@ function LiveMetrics({ broadcast: b, livePoints, onRunChange }: { broadcast: Bro
       </div>
       <dl className="grid grid-cols-2 border-b border-border sm:grid-cols-3 lg:grid-cols-6">
         {tiles.map((t) => (
-          <div key={t.label} className="border-r border-b border-border px-4 py-3 last:border-r-0 sm:[&:nth-child(3n)]:border-r-0 lg:border-b-0 lg:[&:nth-child(3n)]:border-r lg:last:border-r-0">
+          <div key={t.label} className="border-r border-b border-border px-4 py-3 [&:nth-child(2n)]:border-r-0 sm:[&:nth-child(2n)]:border-r sm:[&:nth-child(3n)]:border-r-0 lg:border-b-0 lg:[&:nth-child(3n)]:border-r lg:last:border-r-0">
             <dt className="text-xs text-muted-foreground">{t.label}</dt>
             <dd className={cn('display tabular mt-0.5 text-xl font-medium', t.warn && 'text-status-warn')}>{t.value}</dd>
           </div>

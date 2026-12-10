@@ -41,7 +41,7 @@ export function DestinationsPage() {
           </EmptyState>
         ) : (
           <div className="overflow-x-auto rounded-lg border border-border bg-surface">
-            <table className="w-full text-[0.8125rem] sm:min-w-[32rem]">
+            <table className="table-cards w-full text-[0.8125rem] sm:min-w-[32rem]">
               <thead>
                 <tr className="border-b border-border text-left text-xs text-muted-foreground">
                   <th className="px-4 py-2.5 font-medium">Name</th>

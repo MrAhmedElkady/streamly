@@ -86,10 +86,10 @@ function AccountsTable({ onEdit, onNew }: { onEdit: (a: AccountRow) => void; onN
   }
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-surface">
-      <table className="w-full text-[0.8125rem]">
+      <table className="table-cards w-full text-[0.8125rem]">
         <thead>
           <tr className="border-b border-border text-left text-xs text-muted-foreground">
-            <th className="w-10 px-4 py-2.5 font-medium">#</th>
+            <th className="hidden w-10 px-4 py-2.5 font-medium sm:table-cell">#</th>
             <th className="px-4 py-2.5 font-medium">Account</th>
             <th className="hidden px-4 py-2.5 font-medium sm:table-cell">Role / plan</th>
             <th className="hidden px-4 py-2.5 font-medium md:table-cell">Expires</th>
@@ -103,7 +103,7 @@ function AccountsTable({ onEdit, onNew }: { onEdit: (a: AccountRow) => void; onN
             const p = a.user.plan
             return (
               <tr key={a.user.id} className={cn('border-b border-border last:border-b-0 hover:bg-accent/40', a.user.disabled_at && 'opacity-60')}>
-                <td className="px-4 py-2.5 tabular text-muted-foreground">{i + 1}</td>
+                <td className="hidden px-4 py-2.5 tabular text-muted-foreground sm:table-cell">{i + 1}</td>
                 <td className="max-w-[14rem] px-4 py-2.5">
                   <p className="truncate font-medium">{a.user.name}{a.user.id === me && <span className="text-muted-foreground"> (you)</span>}</p>
                   <p className="truncate text-xs text-muted-foreground">{a.user.email}</p>
