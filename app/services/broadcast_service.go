@@ -1369,6 +1369,11 @@ func (s *BroadcastService) RunLive(runID, broadcastID string) {
 		return
 	}
 	s.publishStatus(broadcastID, "live", &models.BroadcastRun{Model: models.Model{ID: runID}, Status: "live", Attempt: attempt})
+	if attempt == 1 {
+		Notify().Emit(NotificationEvent{Type: "broadcast.live", Title: s.name(broadcastID) + " is live",
+			Body: "The broadcast is on air.", Link: "/broadcasts/" + broadcastID, DedupeKey: runID,
+			Data: map[string]any{"broadcast_id": broadcastID, "run_id": runID}})
+	}
 	if attempt > 1 {
 		Notify().Emit(NotificationEvent{Type: "broadcast.recovered", Title: s.name(broadcastID) + " is live again",
 			Body: fmt.Sprintf("Recovered on attempt %d.", attempt), Link: "/broadcasts/" + broadcastID, DedupeKey: broadcastID,
@@ -1475,6 +1480,14 @@ func (s *BroadcastService) RunExited(r broadcast.ExitReport) {
 	switch {
 	case r.Requested:
 		s.finishRun(r.RunID, r.BroadcastID, broadcast.Stopped, stopReason, "", r.WentLive, r.Uptime, run.Attempt)
+		if !restart {
+			why := map[string]string{"schedule_end": "Its schedule ended.", "user_stop": "Someone stopped it.", "shutdown": "The server is shutting down."}[stopReason]
+			if r.WentLive {
+				why += fmt.Sprintf(" It was on air for %s.", r.Uptime.Round(time.Second))
+			}
+			Notify().Emit(NotificationEvent{Type: "broadcast.stopped", Title: s.name(r.BroadcastID) + " stopped", Body: strings.TrimSpace(why),
+				Link: "/broadcasts/" + r.BroadcastID, DedupeKey: r.RunID, Data: map[string]any{"broadcast_id": r.BroadcastID, "run_id": r.RunID, "reason": stopReason}})
+		}
 		if restart {
 			if _, err := s.Start(r.BroadcastID, "manual", ""); err != nil {
 				s.p.Logger.Warn("restart failed", "broadcast_id", r.BroadcastID, "error", err)

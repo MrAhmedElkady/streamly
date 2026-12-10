@@ -3538,12 +3538,12 @@
     },
     "/notification-channels": {
       "get": {
-        "summary": "List notification channels (secrets redacted)",
+        "summary": "Your notification channels (secrets redacted); meta lists the events you can choose",
         "tags": [
           "notification"
         ],
-        "x-permission": "settings.manage",
-        "description": "Requires the `settings.manage` permission.",
+        "x-permission": "notifications.manage",
+        "description": "Requires the `notifications.manage` permission.",
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
@@ -3582,8 +3582,8 @@
             }
           }
         },
-        "x-permission": "settings.manage",
-        "description": "Requires the `settings.manage` permission.",
+        "x-permission": "notifications.manage",
+        "description": "Requires the `notifications.manage` permission.",
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
@@ -3638,8 +3638,8 @@
             }
           }
         },
-        "x-permission": "settings.manage",
-        "description": "Requires the `settings.manage` permission.",
+        "x-permission": "notifications.manage",
+        "description": "Requires the `notifications.manage` permission.",
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
@@ -3685,8 +3685,8 @@
             "$ref": "#/components/parameters/Csrf"
           }
         ],
-        "x-permission": "settings.manage",
-        "description": "Requires the `settings.manage` permission.",
+        "x-permission": "notifications.manage",
+        "description": "Requires the `notifications.manage` permission.",
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
@@ -3731,8 +3731,8 @@
             "$ref": "#/components/parameters/Csrf"
           }
         ],
-        "x-permission": "settings.manage",
-        "description": "Requires the `settings.manage` permission.",
+        "x-permission": "notifications.manage",
+        "description": "Requires the `notifications.manage` permission.",
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
@@ -5294,7 +5294,7 @@
           },
           "config": {
             "type": "object",
-            "description": "Type-specific; secrets are encrypted. Omit on update to keep."
+            "description": "Type-specific; secrets are encrypted. Omit on update to keep. email {to: [addresses]}; telegram {chat_id, bot_token} (bot_token may be empty when the server runs the Streamly bot); webhook {url, secret}."
           },
           "enabled": {
             "type": "boolean"
@@ -5303,10 +5303,15 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Event types from GET /notification-channels meta.events"
           },
           "throttle_seconds": {
             "type": "integer"
+          },
+          "all_accounts": {
+            "type": "boolean",
+            "description": "Staff only: every account's events (true) or only your own broadcasts"
           }
         }
       },

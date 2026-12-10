@@ -105,7 +105,7 @@ SUMMARIES = {
     "DELETE /plans/{id}": "Delete a plan no account uses",
     "GET /notifications": "Notifications for the current user",
     "POST /notifications/{id}/read": "Mark a notification read",
-    "GET /notification-channels": "List notification channels (secrets redacted)",
+    "GET /notification-channels": "Your notification channels (secrets redacted); meta lists the events you can choose",
     "POST /notification-channels": "Create a notification channel",
     "PUT /notification-channels/{id}": "Update a notification channel",
     "DELETE /notification-channels/{id}": "Delete a notification channel",
@@ -252,10 +252,13 @@ COMPONENTS = {
         "ChannelInput": {"type": "object", "required": ["type", "name"], "properties": {
             "type": {"type": "string", "enum": ["email", "telegram", "webhook"]},
             "name": {"type": "string"},
-            "config": {"type": "object", "description": "Type-specific; secrets are encrypted. Omit on update to keep."},
+            "config": {"type": "object", "description": "Type-specific; secrets are encrypted. Omit on update to keep. "
+                       "email {to: [addresses]}; telegram {chat_id, bot_token} (bot_token may be empty when the server runs the Streamly bot); "
+                       "webhook {url, secret}."},
             "enabled": {"type": "boolean"},
-            "events": {"type": "array", "items": {"type": "string"}},
-            "throttle_seconds": {"type": "integer"}}},
+            "events": {"type": "array", "items": {"type": "string"}, "description": "Event types from GET /notification-channels meta.events"},
+            "throttle_seconds": {"type": "integer"},
+            "all_accounts": {"type": "boolean", "description": "Staff only: every account's events (true) or only your own broadcasts"}}},
         "TemplateInput": {"type": "object", "required": ["name", "scene"], "properties": {
             "name": {"type": "string"}, "description": {"type": "string"},
             "scene": {"type": "object", "description": "Scene document: canvas size and elements (text, image, svg, shape, clock, ticker), validated server-side."}}},

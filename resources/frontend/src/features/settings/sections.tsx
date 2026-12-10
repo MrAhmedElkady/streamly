@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { useEncodingProfiles } from '@/features/destinations/api'
-import { useChannelMutations, useChannels, type Channel } from '@/features/notifications/api'
+import { useChannelMutations, useChannels, type Channel, type ChannelsMeta, type EventType } from '@/features/notifications/api'
 import { useTemplates } from '@/features/studio/api'
 import { api, ApiError } from '@/lib/api'
 import { timeAgo } from '@/lib/format'
@@ -104,20 +104,27 @@ export function NotificationSettings() {
   const { data, isError } = useChannels()
   const { remove, test } = useChannelMutations()
   const [editing, setEditing] = useState<Channel | null | undefined>(undefined)
-  if (isError) return <p className="text-sm text-muted-foreground">Only users who can change settings manage notification channels.</p>
+  if (isError) return <p className="text-sm text-muted-foreground">Couldn't load your notification channels.</p>
   return (
     <div className="max-w-4xl space-y-3">
-      <div className="flex items-center justify-between">
-        <p className="text-sm text-muted-foreground">Everyone sees notifications in the bell menu. Channels also send them elsewhere.</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="max-w-[60ch] text-sm text-muted-foreground">
+          The bell menu always shows your notifications. Channels also send the events you choose to Telegram, email or a webhook.
+          {data?.staff ? ' Each channel covers every account or only your own broadcasts.' : ' You only get alerts about your own broadcasts and plan.'}
+        </p>
         <Button size="sm" onClick={() => setEditing(null)}><Plus /> Add channel</Button>
       </div>
       <div className="rounded-lg border border-border bg-surface">
-        {!data?.channels.length && <p className="px-5 py-6 text-sm text-muted-foreground">No channels yet. Add email, a Telegram bot or a webhook.</p>}
+        {!data?.channels.length && <p className="px-5 py-6 text-sm text-muted-foreground">No channels yet. Add Telegram or email to hear when a broadcast fails, goes live or your plan is about to end.</p>}
         {data?.channels.map((c) => (
           <div key={c.id} className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-border px-5 py-3 last:border-b-0">
             <div className="min-w-0 flex-1">
               <p className="font-medium">{c.name} <span className="text-xs font-normal text-muted-foreground">{TYPE_LABEL[c.type]}, {c.hint}</span></p>
-              <p className="text-xs text-muted-foreground">{c.events.length} {c.events.length === 1 ? 'event' : 'events'}{c.last_sent_at ? `, last sent ${timeAgo(c.last_sent_at)}` : ''}</p>
+              <p className="text-xs text-muted-foreground">
+                {c.events.length} {c.events.length === 1 ? 'event' : 'events'}
+                {data.staff ? (c.all_accounts ? ', every account' : ', your broadcasts only') : ''}
+                {c.last_sent_at ? `, last sent ${timeAgo(c.last_sent_at)}` : ''}
+              </p>
               {c.last_error && <p className="text-xs text-status-fail">{c.last_error}</p>}
             </div>
             {!c.enabled && <span className="text-xs text-status-warn">Off</span>}
@@ -133,12 +140,14 @@ export function NotificationSettings() {
           </div>
         ))}
       </div>
-      {data && <ChannelDialog channel={editing} events={data.events} onClose={() => setEditing(undefined)} />}
+      {data && <ChannelDialog channel={editing} meta={data} onClose={() => setEditing(undefined)} />}
     </div>
   )
 }
 
-function ChannelDialog({ channel, events, onClose }: { channel: Channel | null | undefined; events: { type: string; label: string }[]; onClose: () => void }) {
+const DEFAULT_EVENTS = ['broadcast.failed', 'broadcast.reconnecting', 'destination.failed', 'source.unavailable', 'account.expiring', 'account.expired']
+
+function ChannelDialog({ channel, meta, onClose }: { channel: Channel | null | undefined; meta: ChannelsMeta; onClose: () => void }) {
   const open = channel !== undefined
   const { save } = useChannelMutations()
   const [type, setType] = useState<'email' | 'telegram' | 'webhook'>('telegram')
@@ -147,20 +156,26 @@ function ChannelDialog({ channel, events, onClose }: { channel: Channel | null |
   const [chosen, setChosen] = useState<string[]>([])
   const [throttle, setThrottle] = useState(5)
   const [enabled, setEnabled] = useState(true)
+  const [allAccounts, setAllAccounts] = useState(true)
+  const { events } = meta
   useEffect(() => {
     if (!open) return
     setType(channel?.type ?? 'telegram')
     setName(channel?.name ?? '')
     setCfg({})
-    setChosen(channel?.events ?? ['broadcast.failed', 'destination.failed', 'server.offline', 'source.unavailable'])
+    setChosen(channel?.events ?? [...DEFAULT_EVENTS, ...(meta.staff ? ['server.offline'] : [])])
     setThrottle(Math.round((channel?.throttle_seconds ?? 300) / 60))
     setEnabled(channel?.enabled ?? true)
-  }, [open, channel])
+    setAllAccounts(channel?.all_accounts ?? true)
+  }, [open, channel, meta.staff])
   const config = type === 'email' ? { to: (cfg.to ?? '').split(',').map((s) => s.trim()).filter(Boolean) }
     : type === 'telegram' ? { bot_token: cfg.bot_token ?? '', chat_id: cfg.chat_id ?? '' }
     : { url: cfg.url ?? '', secret: cfg.secret ?? '' }
   const touched = Object.values(cfg).some(Boolean)
-  const submit = () => save.mutate({ id: channel?.id, type, name, config: channel && !touched ? undefined : config, events: chosen, throttle_seconds: throttle * 60, enabled }, {
+  const submit = () => save.mutate({
+    id: channel?.id, type, name, config: channel && !touched ? undefined : config, events: chosen, throttle_seconds: throttle * 60, enabled,
+    ...(meta.staff ? { all_accounts: allAccounts } : {}),
+  }, {
     onSuccess: () => { toast.success('Channel saved'); onClose() },
     onError: (e) => toast.error(e instanceof ApiError ? (Object.values(e.fields)[0]?.[0] ?? e.message) : e.message),
   })
@@ -171,6 +186,12 @@ function ChannelDialog({ channel, events, onClose }: { channel: Channel | null |
         value={cfg[k] ?? ''} onChange={(e) => setCfg({ ...cfg, [k]: e.target.value })} />
     </div>
   )
+  const groups: { label: string; items: EventType[] }[] = [
+    { label: 'Broadcasts', items: events.filter((e) => /^(broadcast|destination|source|schedule)\./.test(e.type)) },
+    { label: 'Your plan', items: events.filter((e) => e.type.startsWith('account.')) },
+    { label: 'Servers', items: events.filter((e) => e.staff) },
+  ].filter((g) => g.items.length > 0)
+  const toggle = (t: string, on: boolean) => setChosen((x) => (on ? [...x, t] : x.filter((y) => y !== t)))
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto bg-popover sm:max-w-lg">
@@ -183,26 +204,53 @@ function ChannelDialog({ channel, events, onClose }: { channel: Channel | null |
             <div className="flex rounded-md border border-input p-0.5">
               {(['telegram', 'email', 'webhook'] as const).map((t) => (
                 <button key={t} type="button" aria-pressed={type === t} onClick={() => setType(t)}
-                  className={`h-7 flex-1 rounded-[4px] text-sm ${type === t ? 'bg-accent text-foreground' : 'text-muted-foreground'}`}>{TYPE_LABEL[t]}</button>
+                  className={`h-8 flex-1 rounded-[4px] text-sm ${type === t ? 'bg-accent text-foreground' : 'text-muted-foreground'}`}>{TYPE_LABEL[t]}</button>
               ))}
             </div>
           )}
-          <div className="space-y-1.5"><Label htmlFor="ch-name">Name</Label><Input id="ch-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="On-call team" /></div>
-          {type === 'telegram' && <>{field('bot_token', 'Bot token', '123456:ABC… from @BotFather', true)}{field('chat_id', 'Chat id', '-1001234567890 or @channel')}</>}
-          {type === 'email' && <>{field('to', 'Send to', 'ops@example.com, me@example.com')}<p className="text-xs text-muted-foreground">Email uses the MAIL_* server settings from the environment.</p></>}
+          <div className="space-y-1.5"><Label htmlFor="ch-name">Name</Label><Input id="ch-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={type === 'telegram' ? 'My Telegram' : 'My email'} /></div>
+          {type === 'telegram' && <>
+            {field('chat_id', 'Chat id', '123456789, -1001234567890 or @channel')}
+            {field('bot_token', meta.telegram_bot ? 'Bot token (optional)' : 'Bot token', meta.telegram_bot ? 'Empty: send through the Streamly bot' : '123456:ABC… from @BotFather', true)}
+            <p className="text-xs text-muted-foreground">
+              {meta.telegram_bot
+                ? 'Leave the bot token empty to get messages from the Streamly bot: start a chat with it first so it may write to you.'
+                : 'Create a bot with @BotFather, start a chat with it (or add it to your group or channel), then enter its token here.'}
+              {' '}Your chat id: message @userinfobot. A channel can use @channelname if the bot is an admin there.
+            </p>
+          </>}
+          {type === 'email' && <>
+            {field('to', 'Send to', 'me@example.com, team@example.com')}
+            {!meta.mail_configured && <p className="text-xs text-status-warn">This server has no email server set up yet (MAIL_* settings), so email can't be sent until it does.</p>}
+          </>}
           {type === 'webhook' && <>{field('url', 'URL', 'https://example.com/hooks/streamly')}{field('secret', 'Signing secret', 'At least 16 characters', true)}
             <p className="text-xs text-muted-foreground">Each request has X-Streamly-Timestamp and X-Streamly-Signature: sha256=HMAC(secret, timestamp + "." + body).</p></>}
-          <div className="space-y-2">
-            <Label id="channel-events-label">Send these events</Label>
-            <div role="group" aria-labelledby="channel-events-label" className="grid gap-1.5">
-              {events.map((e) => (
-                <label key={e.type} className="flex items-center gap-2 text-sm">
-                  <Checkbox checked={chosen.includes(e.type)} onCheckedChange={(c) => setChosen((x) => (c ? [...x, e.type] : x.filter((y) => y !== e.type)))} />{e.label}
-                </label>
-              ))}
+          {meta.staff && (
+            <div className="space-y-1.5">
+              <Label id="channel-scope-label">Which broadcasts</Label>
+              <div role="radiogroup" aria-labelledby="channel-scope-label" className="flex rounded-md border border-input p-0.5">
+                {[{ v: true, l: 'Every account' }, { v: false, l: 'Only mine' }].map((o) => (
+                  <button key={o.l} type="button" role="radio" aria-checked={allAccounts === o.v} onClick={() => setAllAccounts(o.v)}
+                    className={`h-8 flex-1 rounded-[4px] text-sm ${allAccounts === o.v ? 'bg-accent text-foreground' : 'text-muted-foreground'}`}>{o.l}</button>
+                ))}
+              </div>
             </div>
-          </div>
-          <div className="flex items-center gap-2 text-sm">
+          )}
+          {groups.map((g) => (
+            <div key={g.label} className="space-y-2">
+              <p className="text-sm font-medium">{g.label}</p>
+              <div className="grid gap-2">
+                {g.items.map((e) => (
+                  <label key={e.type} className="flex items-center gap-2.5 text-sm">
+                    <Checkbox checked={chosen.includes(e.type)} onCheckedChange={(c) => toggle(e.type, !!c)} />
+                    <span className="flex-1">{e.label}</span>
+                    {e.severity === 'critical' && <span className="text-2xs text-status-fail">critical</span>}
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-2 text-sm">
             At most one message per event every
             <Input type="number" min={0} max={1440} className="tabular h-8 w-20" value={throttle} onChange={(e) => setThrottle(Number(e.target.value))} aria-label="Throttle minutes" />
             minutes
@@ -211,7 +259,7 @@ function ChannelDialog({ channel, events, onClose }: { channel: Channel | null |
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={submit} disabled={save.isPending || !name.trim()}>{save.isPending && <Loader2 className="animate-spin" />}Save channel</Button>
+          <Button onClick={submit} disabled={save.isPending || !name.trim() || chosen.length === 0}>{save.isPending && <Loader2 className="animate-spin" />}Save channel</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

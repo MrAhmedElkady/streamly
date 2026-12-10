@@ -55,9 +55,20 @@ export interface Channel {
   throttle_seconds: number
   last_error: string | null
   last_sent_at: string | null
+  /** Staff: every account's events, not only their own. */
+  all_accounts: boolean
 }
 
-export interface EventType { type: string; label: string; severity: string }
+export interface EventType { type: string; label: string; severity: string; staff: boolean }
+
+export interface ChannelsMeta {
+  events: EventType[]
+  /** The user sees every account (staff). */
+  staff: boolean
+  mail_configured: boolean
+  /** A Streamly Telegram bot is set up: channels may leave the bot token empty. */
+  telegram_bot: boolean
+}
 
 export function useChannels() {
   return useQuery({
@@ -66,7 +77,7 @@ export function useChannels() {
       const res = await fetch('/api/v1/notification-channels', { credentials: 'same-origin' })
       if (!res.ok) throw new Error('Could not load channels')
       const body = await res.json()
-      return { channels: body.data as Channel[], events: body.meta.events as EventType[] }
+      return { channels: body.data as Channel[], ...(body.meta as ChannelsMeta) }
     },
   })
 }

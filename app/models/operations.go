@@ -21,6 +21,8 @@ type NotificationChannel struct {
 	ConfigCiphertext string           `json:"-"`
 	ConfigKeyVersion int16            `json:"-"`
 	ConfigHint       string           `json:"hint"`
+	OwnerID          *string          `json:"owner_id"`
+	AllAccounts      bool             `json:"all_accounts"` // staff: every account's events, not only their own
 	Enabled          bool             `json:"enabled"`
 	LastError        *string          `json:"last_error"`
 	LastSentAt       *carbon.DateTime `json:"last_sent_at"`

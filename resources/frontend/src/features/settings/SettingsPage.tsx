@@ -18,6 +18,7 @@ export function SettingsPage() {
   const canUpdate = useCan('system.update')
   const canManage = useCan('settings.manage')
   const canTokens = useCan('api_tokens.manage')
+  const canNotify = useCan('notifications.manage')
   return (
     <>
       <PageHeader title="Settings" description="Appearance is saved in this browser; everything else applies to the whole installation." />
@@ -27,7 +28,7 @@ export function SettingsPage() {
             <TabsTrigger value="appearance">Appearance</TabsTrigger>
             {canManage && <TabsTrigger value="general">General</TabsTrigger>}
             {canManage && <TabsTrigger value="defaults">Broadcast defaults</TabsTrigger>}
-            {canManage && <TabsTrigger value="notifications">Notifications</TabsTrigger>}
+            {canNotify && <TabsTrigger value="notifications">Notifications</TabsTrigger>}
             <TabsTrigger value="transfer">Import and export</TabsTrigger>
             {canManage && <TabsTrigger value="server">Server</TabsTrigger>}
             {canUpdate && <TabsTrigger value="updates">Updates</TabsTrigger>}
@@ -37,7 +38,7 @@ export function SettingsPage() {
           <TabsContent value="appearance"><AppearanceSettings /></TabsContent>
           {canManage && <TabsContent value="general"><GeneralSettings /></TabsContent>}
           {canManage && <TabsContent value="defaults"><BroadcastDefaultsSettings /></TabsContent>}
-          {canManage && <TabsContent value="notifications"><NotificationSettings /></TabsContent>}
+          {canNotify && <TabsContent value="notifications"><NotificationSettings /></TabsContent>}
           <TabsContent value="transfer"><ImportExportSettings /></TabsContent>
           {canManage && <TabsContent value="server"><ServerSettings /></TabsContent>}
           {canUpdate && <TabsContent value="updates"><UpdateSettings /></TabsContent>}

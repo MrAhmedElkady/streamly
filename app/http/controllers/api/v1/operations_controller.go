@@ -214,20 +214,34 @@ func (c *OperationsController) MarkRead(ctx http.Context) http.Response {
 
 // ---- notification channels
 
+// ownChannel answers 404 unless the channel is the signed-in user's: alert
+// channels are personal, even for staff.
+func ownChannel(ctx http.Context) (string, bool) {
+	id := ctx.Request().Route("id")
+	var n int64
+	_ = facades.Orm().Query().Raw(`SELECT count(*) FROM notification_channels WHERE id = ? AND owner_id = ?`, id, userID(ctx)).Scan(&n)
+	return id, n > 0
+}
+
 func (c *OperationsController) Channels(ctx http.Context) http.Response {
 	var list []models.NotificationChannel
-	if err := facades.Orm().Query().Order("created_at").Find(&list); err != nil {
+	if err := facades.Orm().Query().Where("owner_id", userID(ctx)).Order("created_at").Find(&list); err != nil {
 		return fail(ctx, err)
 	}
 	out := make([]map[string]any, 0, len(list))
 	for i := range list {
 		out = append(out, services.ChannelResource(&list[i]))
 	}
-	events := make([]map[string]string, 0, len(services.NotificationEvents))
+	staff := account(ctx).All
+	events := make([]map[string]any, 0, len(services.NotificationEvents))
 	for _, e := range services.NotificationEvents {
-		events = append(events, map[string]string{"type": e.Type, "label": e.Label, "severity": e.Severity})
+		if e.Staff && !staff {
+			continue
+		}
+		events = append(events, map[string]any{"type": e.Type, "label": e.Label, "severity": e.Severity, "staff": e.Staff})
 	}
-	return api.List(ctx, out, map[string]any{"events": events})
+	return api.List(ctx, out, map[string]any{"events": events, "staff": staff,
+		"mail_configured": facades.Config().GetString("mail.host") != "", "telegram_bot": services.SystemBotConfigured()})
 }
 
 func (c *OperationsController) SaveChannel(ctx http.Context) http.Response {
@@ -235,7 +249,13 @@ func (c *OperationsController) SaveChannel(ctx http.Context) http.Response {
 	if res, ok := bind(ctx, &in); !ok {
 		return res
 	}
-	ch, err := services.Notify().SaveChannel(ctx.Request().Route("id"), in)
+	id := ctx.Request().Route("id")
+	if id != "" {
+		if _, ok := ownChannel(ctx); !ok {
+			return fail(ctx, services.ErrNotFound)
+		}
+	}
+	ch, err := services.Notify().SaveChannel(account(ctx), id, in)
 	if err != nil {
 		return fail(ctx, err)
 	}
@@ -243,14 +263,22 @@ func (c *OperationsController) SaveChannel(ctx http.Context) http.Response {
 }
 
 func (c *OperationsController) DeleteChannel(ctx http.Context) http.Response {
-	if _, err := facades.Orm().Query().Exec(`DELETE FROM notification_channels WHERE id = ?`, ctx.Request().Route("id")); err != nil {
+	id, ok := ownChannel(ctx)
+	if !ok {
+		return fail(ctx, services.ErrNotFound)
+	}
+	if _, err := facades.Orm().Query().Exec(`DELETE FROM notification_channels WHERE id = ?`, id); err != nil {
 		return fail(ctx, err)
 	}
 	return api.Data(ctx, http.StatusOK, http.Json{"deleted": true})
 }
 
 func (c *OperationsController) TestChannel(ctx http.Context) http.Response {
-	if err := services.Notify().TestChannel(ctx.Request().Route("id")); err != nil {
+	id, ok := ownChannel(ctx)
+	if !ok {
+		return fail(ctx, services.ErrNotFound)
+	}
+	if err := services.Notify().TestChannel(id); err != nil {
 		return api.Data(ctx, http.StatusOK, http.Json{"ok": false, "message": err.Error()})
 	}
 	return api.Data(ctx, http.StatusOK, http.Json{"ok": true, "message": "Test notification sent."})

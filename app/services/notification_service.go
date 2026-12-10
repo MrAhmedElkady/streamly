@@ -28,19 +28,26 @@ import (
 )
 
 // Event types that can notify. Rules subscribe channels to these.
+// Staff events are about the servers, not an account: only staff channels
+// can subscribe to them.
 var NotificationEvents = []struct {
 	Type, Label, Severity string
+	Staff                 bool
 }{
-	{"broadcast.failed", "A broadcast failed and stopped retrying", "critical"},
-	{"broadcast.reconnecting", "A broadcast lost its stream and is retrying", "warning"},
-	{"broadcast.recovered", "A broadcast recovered after a failure", "info"},
-	{"destination.failed", "A destination keeps failing to connect", "warning"},
-	{"source.unavailable", "A source can't be reached", "warning"},
-	{"server.offline", "A server stopped reporting", "critical"},
-	{"host.cpu_high", "CPU above 90%", "warning"},
-	{"host.ram_high", "Memory above 90%", "warning"},
-	{"host.disk_high", "Storage above 90%", "warning"},
-	{"schedule.starting", "A scheduled broadcast is starting", "info"},
+	{"broadcast.live", "A broadcast went live", "info", false},
+	{"broadcast.stopped", "A broadcast was stopped", "info", false},
+	{"broadcast.failed", "A broadcast failed and stopped retrying", "critical", false},
+	{"broadcast.reconnecting", "A broadcast lost its stream and is retrying", "warning", false},
+	{"broadcast.recovered", "A broadcast recovered after a failure", "info", false},
+	{"destination.failed", "A destination keeps failing to connect", "warning", false},
+	{"source.unavailable", "A source can't be reached", "warning", false},
+	{"schedule.starting", "A scheduled broadcast is starting", "info", false},
+	{"account.expiring", "The plan expires in 3 days or less", "warning", false},
+	{"account.expired", "The plan expired and broadcasts were stopped", "critical", false},
+	{"server.offline", "A server stopped reporting", "critical", true},
+	{"host.cpu_high", "CPU above 90%", "warning", true},
+	{"host.ram_high", "Memory above 90%", "warning", true},
+	{"host.disk_high", "Storage above 90%", "warning", true},
 }
 
 func eventSeverity(t string) string {
@@ -135,11 +142,16 @@ func (s *NotificationService) emit(e NotificationEvent) {
 	var rules []struct {
 		ChannelID       string
 		ThrottleSeconds int
+		OwnerID         *string
+		AllAccounts     bool
 	}
-	_ = facades.Orm().Query().Raw(`SELECT r.channel_id, r.throttle_seconds FROM notification_rules r
+	_ = facades.Orm().Query().Raw(`SELECT r.channel_id, r.throttle_seconds, c.owner_id, c.all_accounts FROM notification_rules r
 		JOIN notification_channels c ON c.id = r.channel_id
 		WHERE r.enabled AND c.enabled AND r.event_type = ?`, e.Type).Scan(&rules)
 	for _, r := range rules {
+		if !channelGets(r.OwnerID, r.AllAccounts, n.OwnerID) {
+			continue
+		}
 		key := fmt.Sprintf("notify:%s:%s:%s", r.ChannelID, e.Type, e.DedupeKey)
 		if r.ThrottleSeconds > 0 && !facades.Cache().Add(key, "1", time.Duration(r.ThrottleSeconds)*time.Second) {
 			s.recordDelivery(n.ID, r.ChannelID, "throttled", "")
@@ -152,6 +164,23 @@ func (s *NotificationService) emit(e NotificationEvent) {
 		}
 		s.recordDelivery(n.ID, r.ChannelID, status, msg)
 	}
+}
+
+// channelGets reports whether a channel receives an event of eventOwner: its
+// own account's events always; everything else only on a staff channel set
+// to cover every account.
+func channelGets(channelOwner *string, allAccounts bool, eventOwner *string) bool {
+	if channelOwner == nil {
+		return true // a channel from before accounts (no owner): system-wide
+	}
+	if eventOwner != nil && *eventOwner == *channelOwner {
+		return true
+	}
+	if !allAccounts {
+		return false
+	}
+	acc, err := AccountOf(*channelOwner)
+	return err == nil && acc.All
 }
 
 func (s *NotificationService) recordDelivery(notificationID, channelID, status, errMsg string) {
@@ -197,6 +226,8 @@ type ChannelInput struct {
 	Events  []string        `json:"events"`
 	// Throttle applies to all of the channel's rules (seconds).
 	ThrottleSeconds *int `json:"throttle_seconds"`
+	// AllAccounts (staff only): get every account's events, not only yours.
+	AllAccounts *bool `json:"all_accounts"`
 }
 
 var telegramToken = func(t string) bool {
@@ -226,11 +257,20 @@ func (s *NotificationService) validateConfig(typ string, raw json.RawMessage) (s
 		return strings.Join(c.To, ", "), nil
 	case "telegram":
 		var c TelegramConfig
-		if json.Unmarshal(raw, &c) != nil || !telegramToken(c.BotToken) {
+		if json.Unmarshal(raw, &c) != nil {
+			return "", fieldError("config", "Enter the chat id.")
+		}
+		if c.BotToken == "" && !SystemBotConfigured() {
+			return "", fieldError("config", "Enter the bot token from @BotFather (it looks like 123456:ABC…); this server has no Streamly bot set up.")
+		}
+		if c.BotToken != "" && !telegramToken(c.BotToken) {
 			return "", fieldError("config", "Enter the bot token from @BotFather (it looks like 123456:ABC…).")
 		}
 		if _, err := strconv.ParseInt(strings.TrimPrefix(c.ChatID, "@"), 10, 64); err != nil && !strings.HasPrefix(c.ChatID, "@") {
 			return "", fieldError("config", "Enter a numeric chat id or a @channelname.")
+		}
+		if c.BotToken == "" {
+			return "chat " + c.ChatID + " via the Streamly bot", nil
 		}
 		return "chat " + c.ChatID, nil
 	case "webhook":
@@ -250,13 +290,13 @@ func (s *NotificationService) validateConfig(typ string, raw json.RawMessage) (s
 	return "", fieldError("type", "Choose email, Telegram or webhook.")
 }
 
-func (s *NotificationService) SaveChannel(id string, in ChannelInput) (*models.NotificationChannel, error) {
+func (s *NotificationService) SaveChannel(acc Account, id string, in ChannelInput) (*models.NotificationChannel, error) {
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" || len(in.Name) > 120 {
 		return nil, fieldError("name", "Enter a name up to 120 characters.")
 	}
 	for _, ev := range in.Events {
-		if eventSeverity(ev) == "info" && !knownEvent(ev) {
+		if !knownEvent(ev) || (staffEvent(ev) && !acc.All) {
 			return nil, fieldError("events", "Unknown event "+ev+".")
 		}
 	}
@@ -267,7 +307,7 @@ func (s *NotificationService) SaveChannel(id string, in ChannelInput) (*models.N
 		}
 		in.Type = ch.Type
 	} else {
-		ch = models.NotificationChannel{Model: models.Model{ID: models.NewID()}, Type: in.Type, Enabled: true}
+		ch = models.NotificationChannel{Model: models.Model{ID: models.NewID()}, Type: in.Type, Enabled: true, OwnerID: acc.Owner()}
 		if len(in.Config) == 0 {
 			return nil, fieldError("config", "Configure the channel.")
 		}
@@ -284,6 +324,9 @@ func (s *NotificationService) SaveChannel(id string, in ChannelInput) (*models.N
 		ch.ConfigCiphertext, ch.ConfigKeyVersion, ch.ConfigHint = ct, v, hint
 	}
 	ch.Name = in.Name
+	if in.AllAccounts != nil {
+		ch.AllAccounts = *in.AllAccounts && acc.All
+	}
 	if in.Enabled != nil {
 		ch.Enabled = *in.Enabled
 	}
@@ -309,6 +352,15 @@ func (s *NotificationService) SaveChannel(id string, in ChannelInput) (*models.N
 		}
 	}
 	return &ch, nil
+}
+
+func staffEvent(t string) bool {
+	for _, e := range NotificationEvents {
+		if e.Type == t {
+			return e.Staff
+		}
+	}
+	return false
 }
 
 func knownEvent(t string) bool {
@@ -358,6 +410,11 @@ func (s *NotificationService) deliver(channelID string, n *models.Notification) 
 			text += "\n" + html.EscapeString(link)
 		}
 		payload, _ := json.Marshal(map[string]any{"chat_id": c.ChatID, "text": text, "parse_mode": "HTML", "disable_web_page_preview": true})
+		if c.BotToken == "" {
+			if c.BotToken = SystemBotToken(); c.BotToken == "" {
+				return errors.New("the Streamly Telegram bot isn't set up on this server")
+			}
+		}
 		return s.post("https://api.telegram.org/bot"+c.BotToken+"/sendMessage", payload, nil, c.BotToken)
 	case "webhook":
 		var c WebhookConfig
@@ -462,5 +519,5 @@ func ChannelResource(c *models.NotificationChannel) map[string]any {
 		events = []string{}
 	}
 	return map[string]any{"id": c.ID, "type": c.Type, "name": c.Name, "hint": c.ConfigHint, "enabled": c.Enabled,
-		"events": events, "throttle_seconds": throttle, "last_error": c.LastError, "last_sent_at": c.LastSentAt, "created_at": c.CreatedAt}
+		"events": events, "throttle_seconds": throttle, "all_accounts": c.AllAccounts, "last_error": c.LastError, "last_sent_at": c.LastSentAt, "created_at": c.CreatedAt}
 }

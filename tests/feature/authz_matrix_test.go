@@ -144,9 +144,14 @@ func (s *AuthzMatrixSuite) TestViewerCannotChangeAnything() {
 		"POST /api/v1/overlay-preview":                                true, // renders, changes nothing
 		"DELETE /api/v1/sources/{id}/preview":                         true, // closes the viewer's own player
 		"DELETE /api/v1/iptv-playlists/{id}/channels/{index}/preview": true,
+		// The viewer's own alert channels (personal; they change nothing shared).
+		"POST /api/v1/notification-channels":           true,
+		"PUT /api/v1/notification-channels/{id}":       true,
+		"DELETE /api/v1/notification-channels/{id}":    true,
+		"POST /api/v1/notification-channels/{id}/test": true,
 	}
 	adminOnlyReads := map[string]bool{
-		"GET /api/v1/notification-channels": true,
+		"GET /api/v1/accounts": true,
 	}
 	for _, r := range s.apiRoutes() {
 		key := r.method + " " + r.path

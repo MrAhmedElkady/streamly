@@ -230,8 +230,10 @@ func CheckStart(b *models.Broadcast, src *models.Source) error {
 }
 
 // EnforceAccounts stops broadcasts of accounts that expired or were
-// disabled. Runs every minute.
+// disabled, and warns customers before and when their plan ends. Runs
+// every minute.
 func EnforceAccounts() {
+	notifyExpiry()
 	var ids []string
 	_ = facades.Orm().Query().Raw(`SELECT DISTINCT b.id FROM broadcast_runs r JOIN broadcasts b ON b.id = r.broadcast_id
 		JOIN users u ON u.id = b.owner_id
@@ -263,4 +265,41 @@ func ExtendAccount(user *models.User, days int) *carbon.DateTime {
 	}
 	t := carbon.NewDateTime(carbon.FromStdTime(from.AddDate(0, 0, days)))
 	return t
+}
+
+// notifyExpiry warns each customer once a day in the 3 days before their
+// plan ends, and once when it has ended.
+func notifyExpiry() {
+	now := time.Now().UTC()
+	var rows []struct {
+		ID        string
+		Name      string
+		ExpiresAt time.Time
+	}
+	_ = facades.Orm().Query().Raw(`SELECT id, name, expires_at FROM users WHERE deleted_at IS NULL AND disabled_at IS NULL
+		AND expires_at IS NOT NULL AND expires_at BETWEEN ? AND ?`,
+		carbon.NewDateTime(carbon.FromStdTime(now.Add(-24*time.Hour))), carbon.NewDateTime(carbon.FromStdTime(now.Add(72*time.Hour)))).Scan(&rows)
+	for _, u := range rows {
+		if acc, err := AccountOf(u.ID); err != nil || acc.All {
+			continue
+		}
+		day := u.ExpiresAt.Format("2006-01-02")
+		if u.ExpiresAt.After(now) {
+			if !facades.Cache().Add("account-expiring:"+u.ID+":"+now.Format("2006-01-02"), "1", 25*time.Hour) {
+				continue
+			}
+			left := u.ExpiresAt.Sub(now)
+			when := "tomorrow"
+			if left > 36*time.Hour {
+				when = fmt.Sprintf("in %d days", int(left.Hours()/24+0.5))
+			} else if left < 12*time.Hour {
+				when = "today"
+			}
+			Notify().Emit(NotificationEvent{Type: "account.expiring", Owner: u.ID, Title: "Your Streamly plan ends " + when,
+				Body: "It ends on " + day + " (UTC). Renew it to keep your broadcasts running.", Link: "/settings", DedupeKey: u.ID + day})
+		} else if facades.Cache().Add("account-expired:"+u.ID+":"+day, "1", 48*time.Hour) {
+			Notify().Emit(NotificationEvent{Type: "account.expired", Owner: u.ID, Title: "Your Streamly plan has ended",
+				Body: "Your broadcasts were stopped and can't start until the plan is renewed.", Link: "/settings", DedupeKey: u.ID + day})
+		}
+	}
 }

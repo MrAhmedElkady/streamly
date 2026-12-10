@@ -46,6 +46,7 @@ var Permissions = []Permission{
 	{"users.manage", "Manage users and roles"},
 	{"audit.view", "View the audit log"},
 	{"api_tokens.manage", "Manage own API tokens"},
+	{"notifications.manage", "Set up your own email, Telegram and webhook alerts"},
 	{AllAccounts, "See and manage every account's sources, destinations, broadcasts and media"},
 }
 
@@ -62,23 +63,23 @@ var Roles = []Role{
 		"sources.view", "sources.manage", "destinations.view", "destinations.manage",
 		"media.view", "media.manage", "overlays.view", "overlays.manage",
 		"schedules.manage", "servers.view", "servers.manage", "analytics.view",
-		"settings.manage", "audit.view", "api_tokens.manage", AllAccounts,
+		"settings.manage", "audit.view", "api_tokens.manage", "notifications.manage", AllAccounts,
 	}},
 	{RoleOperator, "Runs broadcasts and edits content, no infrastructure or settings", []string{
 		"broadcasts.view", "broadcasts.manage", "broadcasts.control",
 		"sources.view", "sources.manage", "destinations.view",
 		"media.view", "media.manage", "overlays.view", "overlays.manage",
-		"schedules.manage", "servers.view", "analytics.view", "api_tokens.manage",
+		"schedules.manage", "servers.view", "analytics.view", "api_tokens.manage", "notifications.manage",
 	}},
 	{RoleViewer, "Read-only access", []string{
 		"broadcasts.view", "sources.view", "destinations.view", "media.view",
-		"overlays.view", "servers.view", "analytics.view",
+		"overlays.view", "servers.view", "analytics.view", "notifications.manage",
 	}},
 	{RoleCustomer, "A customer account: only its own data, within its plan", []string{
 		"broadcasts.view", "broadcasts.manage", "broadcasts.control",
 		"sources.view", "sources.manage", "destinations.view", "destinations.manage",
 		"media.view", "media.manage", "overlays.view", "overlays.manage",
-		"schedules.manage", "analytics.view", "api_tokens.manage",
+		"schedules.manage", "analytics.view", "api_tokens.manage", "notifications.manage",
 	}},
 }
 

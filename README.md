@@ -290,6 +290,21 @@ brought to the output frame rate first, and fixed layers are blended as small
 pre-rendered pictures. On a typical overlay (logo, lower third, text, clock)
 with a 50 fps source, encoding at 720p takes less than half the CPU it did.
 
+### Notifications
+
+Every account sets up its own alerts in **Settings → Notifications**: add a
+Telegram chat, email addresses or a webhook, then tick the events to send —
+a broadcast went live, stopped, lost its stream, recovered or failed; a
+destination keeps failing; a source can't be reached; a schedule starts;
+the plan ends in 3 days or has ended. Customers only hear about their own
+broadcasts and plan. Staff channels can cover every account or only their
+own, and can also get server alerts (server offline, CPU, memory, disk).
+The bell menu always shows them.
+
+Email uses the server's `MAIL_*` settings. Telegram needs a bot token from
+@BotFather and a chat id, or nothing but the chat id when the server runs
+the Streamly bot (`STREAMLY_TELEGRAM_BOT_TOKEN`).
+
 ### Remote control API
 
 Everything the panel does is in the REST API under `/api/v1`, described in
