@@ -290,6 +290,27 @@ brought to the output frame rate first, and fixed layers are blended as small
 pre-rendered pictures. On a typical overlay (logo, lower third, text, clock)
 with a 50 fps source, encoding at 720p takes less than half the CPU it did.
 
+### Accounts and plans
+
+The first owner is account #1 and sees everything. Under **Accounts** the
+owner creates more accounts:
+
+- **Customer**: sees and runs only its own sources, destinations, broadcasts,
+  Studio overlays, media and IPTV playlists, and only gets live updates and
+  notifications about them. Customers always run on the main server.
+- **Staff** (admin, operator, viewer, owner): see every account's data, with
+  the permissions of their role.
+
+A **plan** limits customers (0 = unlimited): broadcasts on air at once, saved
+broadcasts, sources, destinations, media storage, highest quality (height in
+pixels and video bitrate, checked against the encoding profiles at start) and
+the length of a period. A new customer on a plan expires after one period;
+**Renew** adds another. When an account expires, is disabled or deleted, its
+broadcasts stop within a minute and it can't start new ones. Customers see
+their plan, expiry and usage on the overview and in Settings → Account.
+
+Existing data belongs to account #1 after upgrading.
+
 ### Telegram and other RTMP destinations
 
 `End of file` from an RTMP server means it closed the connection. For

@@ -39,3 +39,8 @@ func userID(ctx http.Context) string {
 	}
 	return ""
 }
+
+// account is the account the request acts for.
+func account(ctx http.Context) services.Account {
+	return middleware.CurrentAccount(ctx)
+}

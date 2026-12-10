@@ -10,9 +10,11 @@ import { BroadcastDefaultsSettings, GeneralSettings, ImportExportSettings, Notif
 import { UpdateSettings } from './UpdateSettings'
 import { cn } from '@/lib/utils'
 import { ACCENTS, usePreferences, type Density, type ThemePreference } from '@/stores/preferences'
+import type { MyAccount } from '@/types/api'
 
 export function SettingsPage() {
   const canUpdate = useCan('system.update')
+  const canManage = useCan('settings.manage')
   return (
     <>
       <PageHeader title="Settings" description="Appearance is saved in this browser; everything else applies to the whole installation." />
@@ -20,20 +22,20 @@ export function SettingsPage() {
         <Tabs defaultValue="appearance" className="gap-6">
           <TabsList className="flex-wrap">
             <TabsTrigger value="appearance">Appearance</TabsTrigger>
-            <TabsTrigger value="general">General</TabsTrigger>
-            <TabsTrigger value="defaults">Broadcast defaults</TabsTrigger>
-            <TabsTrigger value="notifications">Notifications</TabsTrigger>
+            {canManage && <TabsTrigger value="general">General</TabsTrigger>}
+            {canManage && <TabsTrigger value="defaults">Broadcast defaults</TabsTrigger>}
+            {canManage && <TabsTrigger value="notifications">Notifications</TabsTrigger>}
             <TabsTrigger value="transfer">Import and export</TabsTrigger>
-            <TabsTrigger value="server">Server</TabsTrigger>
+            {canManage && <TabsTrigger value="server">Server</TabsTrigger>}
             {canUpdate && <TabsTrigger value="updates">Updates</TabsTrigger>}
             <TabsTrigger value="account">Account</TabsTrigger>
           </TabsList>
           <TabsContent value="appearance"><AppearanceSettings /></TabsContent>
-          <TabsContent value="general"><GeneralSettings /></TabsContent>
-          <TabsContent value="defaults"><BroadcastDefaultsSettings /></TabsContent>
-          <TabsContent value="notifications"><NotificationSettings /></TabsContent>
+          {canManage && <TabsContent value="general"><GeneralSettings /></TabsContent>}
+          {canManage && <TabsContent value="defaults"><BroadcastDefaultsSettings /></TabsContent>}
+          {canManage && <TabsContent value="notifications"><NotificationSettings /></TabsContent>}
           <TabsContent value="transfer"><ImportExportSettings /></TabsContent>
-          <TabsContent value="server"><ServerSettings /></TabsContent>
+          {canManage && <TabsContent value="server"><ServerSettings /></TabsContent>}
           {canUpdate && <TabsContent value="updates"><UpdateSettings /></TabsContent>}
           <TabsContent value="account"><AccountSettings /></TabsContent>
         </Tabs>
@@ -127,6 +129,35 @@ function AccountSettings() {
       <Row label="Email" hint="Used to sign in."><span>{data.user.email}</span></Row>
       <Row label="Roles" hint="Roles decide what you can see and change."><span className="capitalize">{data.roles.join(', ')}</span></Row>
       <Row label="Time zone" hint="Schedules are shown in this zone."><span>{data.user.timezone}</span></Row>
+      {data.account && !data.account.all_accounts && <PlanRows account={data.account} />}
     </div>
+  )
+}
+
+function PlanRows({ account }: { account: MyAccount }) {
+  const p = account.plan
+  const u = account.usage
+  const of = (used: number, max?: number) => (max ? `${used} of ${max}` : `${used}`)
+  return (
+    <>
+      <Row label="Plan" hint="Ask the account owner to change or renew it.">
+        <span>{p?.name ?? 'No plan (unlimited)'}</span>
+      </Row>
+      <Row label="Expires" hint="Broadcasts stop when the plan expires.">
+        <span className={cn(account.expired && 'text-status-fail')}>
+          {account.expires_at ? `${account.expired ? 'Expired ' : ''}${new Date(account.expires_at).toLocaleDateString()}` : 'Never'}
+        </span>
+      </Row>
+      <Row label="Usage" hint="What you use now, against your plan.">
+        <ul className="grid gap-1 text-[0.8125rem] sm:grid-cols-2">
+          <li>On air: {of(u.live_broadcasts, p?.max_live_broadcasts)}</li>
+          <li>Broadcasts: {of(u.broadcasts, p?.max_broadcasts)}</li>
+          <li>Sources: {of(u.sources, p?.max_sources)}</li>
+          <li>Destinations: {of(u.destinations, p?.max_destinations)}</li>
+          <li>Storage: {Math.round(u.storage_bytes / 1048576)} MB{p?.max_storage_mb ? ` of ${p.max_storage_mb} MB` : ''}</li>
+          <li>Top quality: {p?.max_height ? `${p.max_height}p` : 'Any'}{p?.max_bitrate_kbps ? `, ${p.max_bitrate_kbps} kb/s` : ''}</li>
+        </ul>
+      </Row>
+    </>
   )
 }

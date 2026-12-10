@@ -35,6 +35,7 @@ const router = createBrowserRouter([
           { path: 'media', lazy: page(() => import('@/features/media/MediaPage'), 'MediaPage') },
           { path: 'servers', lazy: page(() => import('@/features/servers/ServersPage'), 'ServersPage') },
           { path: 'analytics', lazy: page(() => import('@/features/analytics/AnalyticsPage'), 'AnalyticsPage') },
+          { path: 'accounts', lazy: page(() => import('@/features/accounts/AccountsPage'), 'AccountsPage') },
           { path: 'settings', lazy: page(() => import('@/features/settings/SettingsPage'), 'SettingsPage') },
           { path: '*', element: <NotFoundPage /> },
             ],

@@ -8,7 +8,14 @@ const (
 	RoleAdmin    = "admin"
 	RoleOperator = "operator"
 	RoleViewer   = "viewer"
+	// RoleCustomer is a sub-account: it sees and runs only its own sources,
+	// destinations, broadcasts and media, within its plan's limits.
+	RoleCustomer = "customer"
 )
+
+// AllAccounts lets staff see and manage every account's data. Without it a
+// user sees only rows they own.
+const AllAccounts = "accounts.all"
 
 // Wildcard grants every permission. Only the owner role has it.
 const Wildcard = "*"
@@ -39,6 +46,7 @@ var Permissions = []Permission{
 	{"users.manage", "Manage users and roles"},
 	{"audit.view", "View the audit log"},
 	{"api_tokens.manage", "Manage own API tokens"},
+	{AllAccounts, "See and manage every account's sources, destinations, broadcasts and media"},
 }
 
 type Role struct {
@@ -54,7 +62,7 @@ var Roles = []Role{
 		"sources.view", "sources.manage", "destinations.view", "destinations.manage",
 		"media.view", "media.manage", "overlays.view", "overlays.manage",
 		"schedules.manage", "servers.view", "servers.manage", "analytics.view",
-		"settings.manage", "audit.view", "api_tokens.manage",
+		"settings.manage", "audit.view", "api_tokens.manage", AllAccounts,
 	}},
 	{RoleOperator, "Runs broadcasts and edits content, no infrastructure or settings", []string{
 		"broadcasts.view", "broadcasts.manage", "broadcasts.control",
@@ -65,6 +73,12 @@ var Roles = []Role{
 	{RoleViewer, "Read-only access", []string{
 		"broadcasts.view", "sources.view", "destinations.view", "media.view",
 		"overlays.view", "servers.view", "analytics.view",
+	}},
+	{RoleCustomer, "A customer account: only its own data, within its plan", []string{
+		"broadcasts.view", "broadcasts.manage", "broadcasts.control",
+		"sources.view", "sources.manage", "destinations.view", "destinations.manage",
+		"media.view", "media.manage", "overlays.view", "overlays.manage",
+		"schedules.manage", "analytics.view", "api_tokens.manage",
 	}},
 }
 

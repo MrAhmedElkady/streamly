@@ -43,6 +43,16 @@ type BroadcastInput struct {
 	RecoveryPolicy      *models.RecoveryPolicy `json:"recovery_policy"`
 	OverlayTemplateID   *string                `json:"overlay_template_id"`
 	ServerID            *string                `json:"server_id"` // nil = this server
+	// Account the broadcast is saved for: every referenced source,
+	// destination and overlay must be theirs. Unset = system (all).
+	Account Account `json:"-"`
+}
+
+func (in *BroadcastInput) account() Account {
+	if in.Account.UserID == "" {
+		return SystemAccount
+	}
+	return in.Account
 }
 
 // BroadcastService owns the broadcast lifecycle on this node. It is also the
@@ -189,7 +199,7 @@ func (s *BroadcastService) validate(in *BroadcastInput) error {
 			return fieldError("fallback_source_ids", "A source can only be used once per broadcast.")
 		}
 		seen[id] = true
-		if ok, _ := facades.Orm().Query().Model(&models.Source{}).Where("id", id).Exists(); !ok {
+		if ok, _ := facades.Orm().Query().Model(&models.Source{}).Where("id", id).Exists(); !ok || !in.account().Owns("sources", id) {
 			return fieldError("primary_source_id", "One of the chosen sources doesn't exist.")
 		}
 	}
@@ -208,7 +218,7 @@ func (s *BroadcastService) validate(in *BroadcastInput) error {
 			return fieldError("destination_ids", "A destination can only be used once per broadcast.")
 		}
 		seen[id] = true
-		if ok, _ := facades.Orm().Query().Model(&models.Destination{}).Where("id", id).Exists(); !ok {
+		if ok, _ := facades.Orm().Query().Model(&models.Destination{}).Where("id", id).Exists(); !ok || !in.account().Owns("destinations", id) {
 			return fieldError("destination_ids", "One of the chosen destinations doesn't exist.")
 		}
 	}
@@ -234,6 +244,9 @@ func (s *BroadcastService) validate(in *BroadcastInput) error {
 			return fieldError("destination_profiles", "Use at most 3 different output profiles per broadcast; each one is a separate encoder.")
 		}
 	}
+	if !in.account().All {
+		in.ServerID = nil // customers run on the main server
+	}
 	if in.ServerID != nil && *in.ServerID != "" && *in.ServerID != s.p.LocalServerID() {
 		if ok, _ := facades.Orm().Query().Model(&models.StreamingServer{}).Where("id", *in.ServerID).Where("kind", "remote").Exists(); !ok {
 			return fieldError("server_id", "That server doesn't exist.")
@@ -242,7 +255,7 @@ func (s *BroadcastService) validate(in *BroadcastInput) error {
 		in.ServerID = nil
 	}
 	if in.OverlayTemplateID != nil && *in.OverlayTemplateID != "" {
-		if ok, _ := facades.Orm().Query().Model(&models.OverlayTemplate{}).Where("id", *in.OverlayTemplateID).Exists(); !ok {
+		if ok, _ := facades.Orm().Query().Model(&models.OverlayTemplate{}).Where("id", *in.OverlayTemplateID).Exists(); !ok || !in.account().Owns("overlay_templates", *in.OverlayTemplateID) {
 			return fieldError("overlay_template_id", "That overlay doesn't exist.")
 		}
 	} else {
@@ -269,10 +282,13 @@ func (s *BroadcastService) Create(in BroadcastInput, userID string) (*models.Bro
 	if in.RecoveryPolicy == nil {
 		in.RecoveryPolicy = &defaults.Recovery
 	}
-	if in.OverlayTemplateID == nil && defaults.OverlayTemplateID != "" {
+	if in.OverlayTemplateID == nil && defaults.OverlayTemplateID != "" && in.account().Owns("overlay_templates", defaults.OverlayTemplateID) {
 		in.OverlayTemplateID = &defaults.OverlayTemplateID
 	}
 	if err := s.validate(&in); err != nil {
+		return nil, err
+	}
+	if err := CheckCreate(userID, "broadcasts", 1); err != nil {
 		return nil, err
 	}
 	policy := models.DefaultRecoveryPolicy()
@@ -281,7 +297,7 @@ func (s *BroadcastService) Create(in BroadcastInput, userID string) (*models.Bro
 	}
 	b := &models.Broadcast{
 		Model: models.Model{ID: models.NewID()}, Name: in.Name, Description: in.Description, Status: string(broadcast.Draft),
-		EncodingProfileID: in.EncodingProfileID, OutputStrategy: in.OutputStrategy, RecoveryPolicy: policy, CreatedBy: &userID,
+		EncodingProfileID: in.EncodingProfileID, OutputStrategy: in.OutputStrategy, RecoveryPolicy: policy, CreatedBy: &userID, OwnerID: optional(userID),
 		OverlayTemplateID: in.OverlayTemplateID, ServerID: in.ServerID,
 	}
 	err := facades.Orm().Transaction(func(tx orm.Query) error {
@@ -336,6 +352,14 @@ type AdjustInput struct {
 	EncodingProfileID *string `json:"encoding_profile_id"`
 	PrimarySourceID   *string `json:"primary_source_id"`
 	OverlayTemplateID *string `json:"overlay_template_id"`
+	Account           Account `json:"-"`
+}
+
+func (in *AdjustInput) account() Account {
+	if in.Account.UserID == "" {
+		return SystemAccount
+	}
+	return in.Account
 }
 
 // Adjust applies quick changes from the Studio's on-air panel. A running
@@ -353,12 +377,12 @@ func (s *BroadcastService) Adjust(id string, in AdjustInput, userID string) (*mo
 		}
 	}
 	if in.PrimarySourceID != nil {
-		if ok, _ := facades.Orm().Query().Model(&models.Source{}).Where("id", *in.PrimarySourceID).Exists(); !ok {
+		if ok, _ := facades.Orm().Query().Model(&models.Source{}).Where("id", *in.PrimarySourceID).Exists(); !ok || !in.account().Owns("sources", *in.PrimarySourceID) {
 			return nil, false, fieldError("primary_source_id", "That source doesn't exist.")
 		}
 	}
 	if in.OverlayTemplateID != nil && *in.OverlayTemplateID != "" {
-		if ok, _ := facades.Orm().Query().Model(&models.OverlayTemplate{}).Where("id", *in.OverlayTemplateID).Exists(); !ok {
+		if ok, _ := facades.Orm().Query().Model(&models.OverlayTemplate{}).Where("id", *in.OverlayTemplateID).Exists(); !ok || !in.account().Owns("overlay_templates", *in.OverlayTemplateID) {
 			return nil, false, fieldError("overlay_template_id", "That overlay doesn't exist.")
 		}
 	}
@@ -558,6 +582,9 @@ func (s *BroadcastService) start(id, trigger, userID string, attempt int) (*mode
 		}
 		if enabled == 0 {
 			return &ConflictError{Message: "Enable at least one destination before starting."}
+		}
+		if err := CheckStart(b, src); err != nil {
+			return err
 		}
 
 		now := carbon.NewDateTime(carbon.Now())
@@ -1360,7 +1387,7 @@ func (s *BroadcastService) name(broadcastID string) string {
 
 func (s *BroadcastService) RunProgress(runID, broadcastID string, p ffmpeg.Progress) {
 	s.p.Hub.Publish("broadcast:"+broadcastID, "run.progress", map[string]any{"run_id": runID, "progress": p}, true)
-	s.p.Hub.Publish("overview", "run.progress", map[string]any{"run_id": runID, "broadcast_id": broadcastID,
+	PublishOwned("overview", BroadcastOwner(broadcastID), "run.progress", map[string]any{"run_id": runID, "broadcast_id": broadcastID,
 		"bitrate_kbps": p.BitrateKbps, "fps": p.FPS, "speed": p.Speed}, true)
 
 	bucket := p.At.Truncate(10 * time.Second)
@@ -1734,7 +1761,7 @@ func (s *BroadcastService) event(tx orm.Query, broadcastID string, runID *string
 		return err
 	}
 	s.p.Hub.Publish("broadcast:"+broadcastID, "broadcast.event", e, false)
-	s.p.Hub.Publish("overview", "broadcast.event", e, false)
+	PublishOwned("overview", BroadcastOwner(broadcastID), "broadcast.event", e, false)
 	return nil
 }
 
@@ -1744,7 +1771,7 @@ func (s *BroadcastService) publishStatus(broadcastID, status string, run *models
 		data["run"] = map[string]any{"id": run.ID, "status": run.Status, "attempt": run.Attempt}
 	}
 	s.p.Hub.Publish("broadcast:"+broadcastID, "broadcast.status", data, false)
-	s.p.Hub.Publish("overview", "broadcast.status", data, false)
+	PublishOwned("overview", BroadcastOwner(broadcastID), "broadcast.status", data, false)
 }
 
 // snapshot records the resolved configuration of a run, without secrets.

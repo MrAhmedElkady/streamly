@@ -53,7 +53,7 @@ func (c *SettingsController) Update(ctx http.Context) http.Response {
 }
 
 func (c *SettingsController) Export(ctx http.Context) http.Response {
-	f, err := services.ExportBroadcasts()
+	f, err := services.ExportBroadcasts(account(ctx))
 	if err != nil {
 		return fail(ctx, err)
 	}
@@ -67,7 +67,7 @@ func (c *SettingsController) Import(ctx http.Context) http.Response {
 	if res, ok := bind(ctx, &f); !ok {
 		return res
 	}
-	results, err := services.ImportBroadcasts(f, userID(ctx))
+	results, err := services.ImportBroadcasts(account(ctx), f, userID(ctx))
 	if err != nil {
 		return fail(ctx, err)
 	}

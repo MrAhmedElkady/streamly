@@ -61,6 +61,28 @@ type NotificationEvent struct {
 	Data  map[string]any // context for webhooks
 	// DedupeKey narrows throttling (e.g. per broadcast); empty = per event type.
 	DedupeKey string
+	// Owner is the account the event belongs to; empty = found from Data
+	// (broadcast_id, source_id, destination_id) or a system event (staff only).
+	Owner string
+}
+
+func (e NotificationEvent) owner() *string {
+	if e.Owner != "" {
+		return &e.Owner
+	}
+	for key, table := range map[string]string{"broadcast_id": "broadcasts", "source_id": "sources", "destination_id": "destinations"} {
+		id, _ := e.Data[key].(string)
+		if id == "" {
+			continue
+		}
+		if table == "broadcasts" {
+			return BroadcastOwner(id)
+		}
+		var row struct{ OwnerID *string }
+		_ = facades.Orm().Query().Raw(`SELECT owner_id FROM `+table+` WHERE id = ?`, id).Scan(&row)
+		return row.OwnerID
+	}
+	return nil
 }
 
 type NotificationService struct {
@@ -97,7 +119,7 @@ func (s *NotificationService) Emit(e NotificationEvent) {
 
 func (s *NotificationService) emit(e NotificationEvent) {
 	n := models.Notification{ID: models.NewID(), Type: e.Type, Severity: eventSeverity(e.Type), Title: truncate(e.Title, 200),
-		Body: truncate(e.Body, 2000), Data: e.Data}
+		Body: truncate(e.Body, 2000), Data: e.Data, OwnerID: e.owner()}
 	if e.Link != "" {
 		n.Link = &e.Link
 	}
@@ -108,7 +130,7 @@ func (s *NotificationService) emit(e NotificationEvent) {
 		s.p.Logger.Error("store notification", "error", err)
 		return
 	}
-	s.p.Hub.Publish("notifications", "notification.new", n, false)
+	PublishOwned("notifications", n.OwnerID, "notification.new", n, false)
 
 	var rules []struct {
 		ChannelID       string

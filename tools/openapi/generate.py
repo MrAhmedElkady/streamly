@@ -89,6 +89,17 @@ SUMMARIES = {
     "POST /schedules": "Create a schedule",
     "PUT /schedules/{id}": "Update a schedule",
     "DELETE /schedules/{id}": "Delete a schedule",
+    "GET /account": "The signed-in account: plan, expiry, usage, and whether it sees every account",
+    "GET /accounts": "All user accounts with role, plan, expiry and usage (owner)",
+    "POST /accounts": "Create an account: a customer (own data, plan limits) or staff (admin, operator, viewer, owner)",
+    "GET /accounts/{id}": "One account with role, plan and usage",
+    "PUT /accounts/{id}": "Edit an account: email, password (empty keeps it), role, plan, expiry, disabled",
+    "POST /accounts/{id}/renew": "Extend an account by its plan's duration, or by {days}",
+    "DELETE /accounts/{id}": "Delete an account; its broadcasts stop",
+    "GET /plans": "Plans (limits for customer accounts; 0 = unlimited)",
+    "POST /plans": "Create a plan",
+    "PUT /plans/{id}": "Update a plan",
+    "DELETE /plans/{id}": "Delete a plan no account uses",
     "GET /notifications": "Notifications for the current user",
     "POST /notifications/{id}/read": "Mark a notification read",
     "GET /notification-channels": "List notification channels (secrets redacted)",
@@ -134,6 +145,8 @@ BODIES = {
     "POST /schedules": "ScheduleInput", "PUT /schedules/{id}": "ScheduleInput",
     "POST /notification-channels": "ChannelInput", "PUT /notification-channels/{id}": "ChannelInput",
     "POST /overlay-templates": "TemplateInput", "PUT /overlay-templates/{id}": "TemplateInput",
+    "POST /accounts": "AccountInput", "PUT /accounts/{id}": "AccountInput",
+    "POST /plans": "PlanInput", "PUT /plans/{id}": "PlanInput",
 }
 
 CONFLICTS = {"POST /broadcasts/{id}/start", "POST /broadcasts/{id}/restart", "DELETE /broadcasts/{id}",
@@ -156,6 +169,19 @@ COMPONENTS = {
             "fields": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}, "description": "Per-field messages (validation_failed)."},
             "request_id": {"type": "string"}}}}},
         "Data": {"type": "object", "required": ["data"], "properties": {"data": {}}},
+        "AccountInput": {"type": "object", "required": ["email"], "properties": {
+            "name": {"type": "string", "maxLength": 120}, "email": {"type": "string", "format": "email"},
+            "password": {"type": "string", "minLength": 12, "writeOnly": True, "description": "Required on create; empty on update keeps it"},
+            "role": {"type": "string", "enum": ["customer", "admin", "operator", "viewer", "owner"], "description": "customer (default) sees only its own data"},
+            "plan_id": {"type": ["string", "null"], "format": "uuid"},
+            "expires_at": {"type": ["string", "null"], "description": "RFC 3339 or YYYY-MM-DD; empty = never. Omitted on create with a plan = now + the plan's duration"},
+            "disabled": {"type": "boolean"}, "notes": {"type": "string", "maxLength": 2000}}},
+        "PlanInput": {"type": "object", "required": ["name"], "description": "Every limit: 0 = unlimited", "properties": {
+            "name": {"type": "string", "maxLength": 80}, "description": {"type": "string"},
+            "max_live_broadcasts": {"type": "integer"}, "max_broadcasts": {"type": "integer"},
+            "max_sources": {"type": "integer"}, "max_destinations": {"type": "integer"},
+            "max_storage_mb": {"type": "integer"}, "max_height": {"type": "integer", "description": "e.g. 720 or 1080"},
+            "max_bitrate_kbps": {"type": "integer"}, "duration_days": {"type": "integer", "description": "Length of a subscription period"}}},
         "LoginInput": {"type": "object", "required": ["email", "password"], "properties": {
             "email": {"type": "string", "format": "email", "maxLength": 254}, "password": {"type": "string", "maxLength": 1024}}},
         "SourceInput": {"type": "object", "required": ["name", "type"], "properties": {
@@ -229,7 +255,7 @@ COMPONENTS = {
     },
 }
 
-ROUTE_RE = re.compile(r'r(?:\.Middleware\((?P<mw>[^)]*\)?)\))?\.(?P<verb>Get|Post|Put|Delete)\("(?P<path>[^"]+)"')
+ROUTE_RE = re.compile(r'r(?:\.Middleware\((?P<mw>(?:[^()]|\([^()]*\))*)\))?\.(?P<verb>Get|Post|Put|Delete)\("(?P<path>[^"]+)"')
 PERM_RE = re.compile(r'can\("([^"]+)"\)')
 
 

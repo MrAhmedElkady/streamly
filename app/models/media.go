@@ -4,12 +4,14 @@ import "github.com/goravel/framework/support/carbon"
 
 type MediaFolder struct {
 	Model
+	OwnerID  *string `json:"owner_id"`
 	ParentID *string `gorm:"type:uuid" json:"parent_id"`
 	Name     string  `json:"name"`
 }
 
 type MediaAsset struct {
 	Model
+	OwnerID          *string          `json:"owner_id"`
 	FolderID         *string          `gorm:"type:uuid" json:"folder_id"`
 	Kind             string           `json:"kind"`
 	Name             string           `json:"name"`

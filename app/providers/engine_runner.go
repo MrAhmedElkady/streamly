@@ -61,6 +61,8 @@ func (r *EngineRunner) Run() error {
 		schedules := time.NewTicker(5 * time.Second)
 		offline := time.NewTicker(15 * time.Second)
 		prune := time.NewTicker(time.Hour)
+		accounts := time.NewTicker(time.Minute)
+		defer accounts.Stop()
 		defer reconcile.Stop()
 		defer heartbeat.Stop()
 		defer schedules.Stop()
@@ -82,6 +84,8 @@ func (r *EngineRunner) Run() error {
 				job("offline_check", services.Notify().CheckOfflineServers)
 			case <-prune.C:
 				job("prune", services.PruneHeartbeats)
+			case <-accounts.C:
+				job("accounts", services.EnforceAccounts)
 			case <-r.ctx.Done():
 				return
 			}

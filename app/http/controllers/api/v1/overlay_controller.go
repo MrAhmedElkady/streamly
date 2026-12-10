@@ -20,7 +20,7 @@ func NewOverlayController() *OverlayController { return &OverlayController{svc: 
 
 func (c *OverlayController) Index(ctx http.Context) http.Response {
 	var list []models.OverlayTemplate
-	if err := facades.Orm().Query().With("Elements").Order("updated_at desc").Find(&list); err != nil {
+	if err := account(ctx).Scope(facades.Orm().Query(), "owner_id").With("Elements").Order("updated_at desc").Find(&list); err != nil {
 		return fail(ctx, err)
 	}
 	out := make([]map[string]any, 0, len(list))
@@ -43,6 +43,7 @@ func (c *OverlayController) Store(ctx http.Context) http.Response {
 	if res, ok := bind(ctx, &in); !ok {
 		return res
 	}
+	in.Account = account(ctx)
 	t, err := c.svc.Create(in, userID(ctx))
 	if err != nil {
 		return fail(ctx, err)
@@ -55,6 +56,7 @@ func (c *OverlayController) Update(ctx http.Context) http.Response {
 	if res, ok := bind(ctx, &in); !ok {
 		return res
 	}
+	in.Account = account(ctx)
 	t, err := c.svc.Save(ctx.Request().Route("id"), in)
 	if err != nil {
 		return fail(ctx, err)
@@ -100,7 +102,10 @@ func (c *OverlayController) Preview(ctx http.Context) http.Response {
 	}
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 40*time.Second)
 	defer cancel()
-	png, err := c.svc.Preview(pctx, in.Scene, in.SourceID, in.AtMs)
+	if err := account(ctx).CheckField("source_id", "sources", in.SourceID); err != nil {
+		return fail(ctx, err)
+	}
+	png, err := c.svc.Preview(pctx, account(ctx), in.Scene, in.SourceID, in.AtMs)
 	if err != nil {
 		return fail(ctx, err)
 	}
@@ -113,7 +118,7 @@ func (c *OverlayController) SourceSnapshot(ctx http.Context) http.Response {
 	at, _ := strconv.ParseInt(ctx.Request().Query("at_ms", "0"), 10, 64)
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 40*time.Second)
 	defer cancel()
-	png, err := c.svc.Preview(pctx, nil, ctx.Request().Route("id"), at)
+	png, err := c.svc.Preview(pctx, account(ctx), nil, ctx.Request().Route("id"), at)
 	if err != nil {
 		return fail(ctx, err)
 	}

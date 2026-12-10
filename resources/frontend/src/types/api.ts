@@ -21,7 +21,55 @@ export interface Session {
   user: User
   roles: string[]
   permissions: string[]
+  account: MyAccount
   csrf_token: string
+}
+
+/** Limits for customer accounts. 0 = unlimited. */
+export interface Plan {
+  id: string
+  name: string
+  description: string
+  max_live_broadcasts: number
+  max_broadcasts: number
+  max_sources: number
+  max_destinations: number
+  max_storage_mb: number
+  max_height: number
+  max_bitrate_kbps: number
+  duration_days: number
+}
+
+export interface Usage {
+  live_broadcasts: number
+  broadcasts: number
+  sources: number
+  destinations: number
+  storage_bytes: number
+}
+
+export interface MyAccount {
+  /** Staff: sees every account's data. */
+  all_accounts: boolean
+  plan: Plan | null
+  expires_at: string | null
+  expired: boolean
+  usage: Usage
+}
+
+export type AccountRole = 'customer' | 'admin' | 'operator' | 'viewer' | 'owner'
+
+export interface AccountRow {
+  user: User & {
+    plan_id: string | null
+    plan?: Plan | null
+    expires_at: string | null
+    disabled_at: string | null
+    notes: string
+    created_at: string
+  }
+  role: AccountRole
+  usage: Usage
 }
 
 export interface SystemInfo {

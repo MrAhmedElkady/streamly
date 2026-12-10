@@ -23,7 +23,7 @@ func NewPlaylistController() *PlaylistController {
 }
 
 func (c *PlaylistController) Index(ctx http.Context) http.Response {
-	list, err := c.svc.List()
+	list, err := c.svc.List(account(ctx))
 	if err != nil {
 		return fail(ctx, err)
 	}

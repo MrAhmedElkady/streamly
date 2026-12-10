@@ -19,7 +19,7 @@ func NewMediaController() *MediaController { return &MediaController{svc: servic
 
 func (c *MediaController) Index(ctx http.Context) http.Response {
 	var assets []models.MediaAsset
-	q := facades.Orm().Query().Where("deleted_at IS NULL").Order("created_at desc")
+	q := account(ctx).Scope(facades.Orm().Query(), "owner_id").Where("deleted_at IS NULL").Order("created_at desc")
 	if folder := ctx.Request().Query("folder_id"); folder == "root" {
 		q = q.Where("folder_id IS NULL")
 	} else if folder != "" {
@@ -53,6 +53,11 @@ func (c *MediaController) Update(ctx http.Context) http.Response {
 	var in services.AssetUpdate
 	if res, ok := bind(ctx, &in); !ok {
 		return res
+	}
+	if in.FolderID != nil {
+		if err := account(ctx).CheckField("folder_id", "media_folders", *in.FolderID); err != nil {
+			return fail(ctx, err)
+		}
 	}
 	a, err := c.svc.Update(ctx.Request().Route("id"), in)
 	if err != nil {
@@ -108,6 +113,11 @@ func (c *MediaController) BeginUpload(ctx http.Context) http.Response {
 	if res, ok := bind(ctx, &in); !ok {
 		return res
 	}
+	if in.FolderID != nil {
+		if err := account(ctx).CheckField("folder_id", "media_folders", *in.FolderID); err != nil {
+			return fail(ctx, err)
+		}
+	}
 	up, err := c.svc.BeginUpload(userID(ctx), in.Filename, in.Size, in.FolderID)
 	if err != nil {
 		return fail(ctx, err)
@@ -148,7 +158,7 @@ func (c *MediaController) CompleteUpload(ctx http.Context) http.Response {
 
 func (c *MediaController) Folders(ctx http.Context) http.Response {
 	var folders []models.MediaFolder
-	if err := facades.Orm().Query().Order("name").Find(&folders); err != nil {
+	if err := account(ctx).Scope(facades.Orm().Query(), "owner_id").Order("name").Find(&folders); err != nil {
 		return fail(ctx, err)
 	}
 	return api.List(ctx, folders, nil)
@@ -164,7 +174,12 @@ func (c *MediaController) CreateFolder(ctx http.Context) http.Response {
 	if res, ok := bind(ctx, &in); !ok {
 		return res
 	}
-	f, err := c.svc.CreateFolder(in.Name, in.ParentID)
+	if in.ParentID != nil {
+		if err := account(ctx).CheckField("parent_id", "media_folders", *in.ParentID); err != nil {
+			return fail(ctx, err)
+		}
+	}
+	f, err := c.svc.CreateFolder(in.Name, in.ParentID, userID(ctx))
 	if err != nil {
 		return fail(ctx, err)
 	}

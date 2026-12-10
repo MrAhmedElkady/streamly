@@ -10,6 +10,7 @@ import (
 
 type OverlayTemplate struct {
 	Model
+	OwnerID       *string           `json:"owner_id"`
 	Name          string            `json:"name"`
 	Description   string            `json:"description"`
 	Canvas        overlay.Canvas    `gorm:"serializer:json" json:"canvas"`

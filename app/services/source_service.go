@@ -27,6 +27,9 @@ type SourceInput struct {
 	FilePath string               `json:"file_path"`
 	AssetIDs []string             `json:"asset_ids"` // playlist: videos in play order
 	Options  models.SourceOptions `json:"options"`
+	// Account saving the source: files and playlist videos must be theirs.
+	// Unset = system.
+	Account Account `json:"-"`
 }
 
 type SourceService struct {
@@ -103,6 +106,13 @@ func (s *SourceService) normalize(ctx context.Context, in SourceInput, src *mode
 			return fieldError("file_path", err.Error())
 		}
 		rel, _ := filepath.Rel(s.p.MediaRoot, abs)
+		if acc := in.Account; acc.UserID != "" && !acc.All {
+			var n int64
+			_ = facades.Orm().Query().Raw(`SELECT count(*) FROM media_assets WHERE storage_path = ? AND owner_id = ? AND deleted_at IS NULL`, rel, acc.UserID).Scan(&n)
+			if n == 0 {
+				return fieldError("file_path", "That file doesn't exist in your media library.")
+			}
+		}
 		src.FilePath, src.URL, src.SecretCiphertext, src.SecretKeyVersion = &rel, nil, nil, nil
 	case "playlist":
 		if len(in.AssetIDs) == 0 || len(in.AssetIDs) > 200 {
@@ -110,7 +120,7 @@ func (s *SourceService) normalize(ctx context.Context, in SourceInput, src *mode
 		}
 		for _, id := range in.AssetIDs {
 			a, err := Media().Find(id)
-			if err != nil || a.Kind != "video" {
+			if err != nil || a.Kind != "video" || (in.Account.UserID != "" && !in.Account.Owns("media_assets", id)) {
 				return fieldError("asset_ids", "Playlists can only contain videos from the media library.")
 			}
 		}
@@ -131,7 +141,7 @@ func (s *SourceService) savePlaylist(src *models.Source) error {
 	q := facades.Orm().Query()
 	if src.PlaylistID == nil {
 		id := models.NewID()
-		if _, err := q.Exec(`INSERT INTO playlists (id, name, loop) VALUES (?, ?, ?)`, id, src.Name, src.Options.Loop); err != nil {
+		if _, err := q.Exec(`INSERT INTO playlists (id, name, loop, owner_id) VALUES (?, ?, ?, ?)`, id, src.Name, src.Options.Loop, src.OwnerID); err != nil {
 			return err
 		}
 		src.PlaylistID = &id
@@ -199,7 +209,10 @@ func (s *SourceService) Create(ctx context.Context, in SourceInput, userID strin
 
 // create validates and stores a source without probing it.
 func (s *SourceService) create(ctx context.Context, in SourceInput, userID string) (*models.Source, error) {
-	src := &models.Source{Model: models.Model{ID: models.NewID()}, HealthStatus: "unknown", CreatedBy: &userID}
+	if err := CheckCreate(userID, "sources", 1); err != nil {
+		return nil, err
+	}
+	src := &models.Source{Model: models.Model{ID: models.NewID()}, HealthStatus: "unknown", CreatedBy: &userID, OwnerID: optional(userID)}
 	if err := s.normalize(ctx, in, src); err != nil {
 		return nil, err
 	}

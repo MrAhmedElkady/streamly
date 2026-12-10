@@ -24,7 +24,7 @@ func (c *DestinationController) Platforms(ctx http.Context) http.Response {
 
 func (c *DestinationController) Index(ctx http.Context) http.Response {
 	var list []models.Destination
-	if err := facades.Orm().Query().Order("created_at desc").Limit(500).Find(&list); err != nil {
+	if err := account(ctx).Scope(facades.Orm().Query(), "owner_id").Order("created_at desc").Limit(500).Find(&list); err != nil {
 		return fail(ctx, err)
 	}
 	out := make([]map[string]any, 0, len(list))

@@ -123,7 +123,7 @@ func (c *BroadcastController) resource(b *models.Broadcast, detailed bool) map[s
 
 func (c *BroadcastController) Index(ctx http.Context) http.Response {
 	var list []models.Broadcast
-	q := facades.Orm().Query().With("EncodingProfile").With("Sources.Source").With("Destinations.Destination").
+	q := account(ctx).Scope(facades.Orm().Query(), "owner_id").With("EncodingProfile").With("Sources.Source").With("Destinations.Destination").
 		Where("is_template", false).Order("created_at desc")
 	if status := ctx.Request().Query("status"); status != "" {
 		q = q.Where("status", status)
@@ -154,6 +154,7 @@ func (c *BroadcastController) Store(ctx http.Context) http.Response {
 	if res, ok := bind(ctx, &in); !ok {
 		return res
 	}
+	in.Account = account(ctx)
 	b, err := c.svc.Create(in, userID(ctx))
 	if err != nil {
 		return fail(ctx, err)
@@ -166,6 +167,7 @@ func (c *BroadcastController) Update(ctx http.Context) http.Response {
 	if res, ok := bind(ctx, &in); !ok {
 		return res
 	}
+	in.Account = account(ctx)
 	b, err := c.svc.Update(ctx.Request().Route("id"), in)
 	if err != nil {
 		return fail(ctx, err)
@@ -216,6 +218,7 @@ func (c *BroadcastController) Adjust(ctx http.Context) http.Response {
 	if res, ok := bind(ctx, &in); !ok {
 		return res
 	}
+	in.Account = account(ctx)
 	b, restarted, err := c.svc.Adjust(ctx.Request().Route("id"), in, userID(ctx))
 	if err != nil {
 		return fail(ctx, err)

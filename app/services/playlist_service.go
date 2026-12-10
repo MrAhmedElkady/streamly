@@ -116,9 +116,9 @@ func (s *PlaylistService) file(id string) string { return filepath.Join(s.root, 
 
 func (s *PlaylistService) key() string { return facades.Config().GetString("DB_KEY", "") }
 
-func (s *PlaylistService) List() ([]models.IPTVPlaylist, error) {
+func (s *PlaylistService) List(acc Account) ([]models.IPTVPlaylist, error) {
 	var list []models.IPTVPlaylist
-	err := facades.Orm().Query().Order("created_at desc").Find(&list)
+	err := acc.Scope(facades.Orm().Query(), "owner_id").Order("created_at desc").Find(&list)
 	return list, err
 }
 
@@ -153,7 +153,7 @@ func (s *PlaylistService) Create(ctx context.Context, in PlaylistInput, userID s
 	if err := validHeader(in.UserAgent, 512); err != nil {
 		return nil, fieldError("user_agent", "The User-Agent "+err.Error())
 	}
-	pl := &models.IPTVPlaylist{Model: models.Model{ID: models.NewID()}, UserAgent: strings.TrimSpace(in.UserAgent), Status: "pending", CreatedBy: &userID}
+	pl := &models.IPTVPlaylist{Model: models.Model{ID: models.NewID()}, UserAgent: strings.TrimSpace(in.UserAgent), Status: "pending", CreatedBy: &userID, OwnerID: optional(userID)}
 	switch {
 	case in.URL != "":
 		u, err := s.checkURL(ctx, in.URL)
@@ -292,7 +292,7 @@ func (s *PlaylistService) start(id string) {
 
 func (s *PlaylistService) publish(id string) {
 	if pl, err := s.Find(id); err == nil {
-		s.p.Hub.Publish("sources", "playlist.updated", PlaylistResource(pl), true)
+		PublishOwned("sources", pl.OwnerID, "playlist.updated", PlaylistResource(pl), true)
 	}
 }
 

@@ -4,6 +4,7 @@ import "github.com/goravel/framework/support/carbon"
 
 type Notification struct {
 	ID        string           `gorm:"type:uuid;primaryKey" json:"id"`
+	OwnerID   *string          `json:"owner_id"`
 	Type      string           `json:"type"`
 	Severity  string           `json:"severity"`
 	Title     string           `json:"title"`
@@ -42,9 +43,10 @@ type BroadcastSchedule struct {
 
 type Playlist struct {
 	Model
-	Name  string          `json:"name"`
-	Loop  bool            `json:"loop"`
-	Items []*PlaylistItem `gorm:"foreignKey:PlaylistID" json:"items,omitempty"`
+	OwnerID *string         `json:"owner_id"`
+	Name    string          `json:"name"`
+	Loop    bool            `json:"loop"`
+	Items   []*PlaylistItem `gorm:"foreignKey:PlaylistID" json:"items,omitempty"`
 }
 
 type PlaylistItem struct {

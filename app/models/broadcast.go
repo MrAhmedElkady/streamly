@@ -55,6 +55,7 @@ type SourceOptions struct {
 
 type Source struct {
 	Model
+	OwnerID          *string           `json:"owner_id"`
 	Name             string            `json:"name"`
 	Type             string            `json:"type"`
 	URL              *string           `json:"-"` // exposed through a redacting resource
@@ -75,6 +76,7 @@ type Source struct {
 
 type Destination struct {
 	Model
+	OwnerID             *string          `json:"owner_id"`
 	Name                string           `json:"name"`
 	Platform            string           `json:"platform"`
 	RTMPURL             string           `gorm:"column:rtmp_url" json:"rtmp_url"`
@@ -106,6 +108,7 @@ func DefaultRecoveryPolicy() RecoveryPolicy {
 
 type Broadcast struct {
 	Model
+	OwnerID           *string                 `json:"owner_id"`
 	Name              string                  `json:"name"`
 	Description       string                  `json:"description"`
 	Status            string                  `json:"status"`

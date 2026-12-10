@@ -9,7 +9,9 @@ import (
 	"streamly/app/authz"
 	"streamly/app/facades"
 	"streamly/app/http/api"
+	"streamly/app/http/middleware"
 	"streamly/app/platform"
+	"streamly/app/services"
 )
 
 type RealtimeController struct{}
@@ -28,11 +30,27 @@ var topicPermission = map[string]string{
 // cookie (Authenticate middleware); each subscription is authorized here.
 func (c *RealtimeController) Connect(ctx http.Context) http.Response {
 	granted, _ := ctx.Value(api.PermissionsKey).([]string)
+	acc := middleware.CurrentAccount(ctx)
 	authorize := func(topic string) bool {
-		kind, _, _ := strings.Cut(topic, ":")
-		switch kind {
-		case "overview", "notifications":
-			return true
+		kind, rest, _ := strings.Cut(topic, ":")
+		if services.ScopedTopics[kind] {
+			// Staff get the plain topic; everyone gets their own copy.
+			if !(rest == "" && acc.All) && rest != acc.UserID {
+				return false
+			}
+			if kind == "overview" || kind == "notifications" {
+				return true
+			}
+		} else if kind == "broadcast" {
+			id, _, _ := strings.Cut(rest, ":")
+			if !acc.Owns("broadcasts", id) {
+				return false
+			}
+		} else if kind == "source" {
+			id, _, _ := strings.Cut(rest, ":")
+			if !acc.Owns("sources", id) {
+				return false
+			}
 		}
 		perm, ok := topicPermission[kind]
 		return ok && authz.Allows(granted, perm)

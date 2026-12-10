@@ -3,7 +3,7 @@ import { Check, Circle } from 'lucide-react'
 import { Link } from 'react-router'
 import { Page, PageHeader } from '@/components/PageHeader'
 import { StatusDot } from '@/components/StatusDot'
-import { useSession } from '@/features/auth/api'
+import { useCan, useSession } from '@/features/auth/api'
 import { BroadcastControls } from '@/features/broadcasts/BroadcastActions'
 import { isActive, useBroadcasts } from '@/features/broadcasts/api'
 import { useDestinations } from '@/features/destinations/api'
@@ -28,7 +28,8 @@ export function OverviewPage() {
   const sources = useSources()
   const destinations = useDestinations()
   const info = useQuery({ queryKey: ['system', 'info'], queryFn: () => api.get<SystemInfo>('system/info') })
-  const caps = useQuery({ queryKey: ['system', 'capabilities'], queryFn: () => api.get<Capabilities>('system/capabilities'), retry: false })
+  const canServers = useCan('servers.view')
+  const caps = useQuery({ queryKey: ['system', 'capabilities'], queryFn: () => api.get<Capabilities>('system/capabilities'), retry: false, enabled: canServers })
   const live = useLive((s) => s.progress)
   const servers = useServers()
   const schedules = useSchedules()
@@ -65,7 +66,11 @@ export function OverviewPage() {
             { label: 'On air', value: liveCount.toString(), tone: liveCount > 0 ? 'text-status-live' : '' },
             { label: 'Failed', value: failed.toString(), tone: failed > 0 ? 'text-status-fail' : '' },
             { label: 'Outgoing bitrate', value: formatBitrate(totalBitrate), tone: '' },
-            { label: 'CPU / memory', value: local?.metrics ? `${local.metrics.cpu_percent.toFixed(0)}% / ${((local.metrics.ram_used_bytes / (local.metrics.ram_total_bytes || local.ram_total_bytes)) * 100).toFixed(0)}%` : '—', tone: local?.metrics && local.metrics.cpu_percent > 90 ? 'text-status-warn' : '' },
+            session && !session.account?.all_accounts ? {
+              label: session.account.plan ? `${session.account.plan.name} plan` : 'Your plan',
+              value: `${liveCount}/${session.account.plan?.max_live_broadcasts || '∞'}`,
+              tone: session.account.expired ? 'text-status-fail' : '',
+            } : { label: 'CPU / memory', value: local?.metrics ? `${local.metrics.cpu_percent.toFixed(0)}% / ${((local.metrics.ram_used_bytes / (local.metrics.ram_total_bytes || local.ram_total_bytes)) * 100).toFixed(0)}%` : '—', tone: local?.metrics && local.metrics.cpu_percent > 90 ? 'text-status-warn' : '' },
           ].map((t) => (
             <div key={t.label} className="border-r border-b border-border px-5 py-4 md:border-b-0 [&:nth-child(2n)]:border-r-0 md:[&:nth-child(2n)]:border-r md:last:border-r-0">
               <dt className="text-xs text-muted-foreground">{t.label}</dt>
@@ -147,7 +152,7 @@ export function OverviewPage() {
                 </ul>
               )}
             </section>
-            <section aria-labelledby="system" className="rounded-lg border border-border bg-surface">
+            {canServers && <section aria-labelledby="system" className="rounded-lg border border-border bg-surface">
               <h2 id="system" className="border-b border-border px-5 py-3 text-base font-medium">This server</h2>
               <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2.5 px-5 py-4 text-[0.8125rem]">
                 <dt className="text-muted-foreground">FFmpeg</dt>
@@ -159,7 +164,7 @@ export function OverviewPage() {
                 <dt className="text-muted-foreground">Environment</dt>
                 <dd className="capitalize">{info.data?.env ?? '…'}</dd>
               </dl>
-            </section>
+            </section>}
           </div>
         </div>
       </Page>

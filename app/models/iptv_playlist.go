@@ -6,6 +6,7 @@ import "time"
 // separate file (see services.PlaylistService).
 type IPTVPlaylist struct {
 	Model
+	OwnerID      *string    `json:"owner_id"`
 	Name         string     `json:"name"`
 	Origin       string     `json:"origin"` // url | upload | paste
 	URL          string     `json:"-"`

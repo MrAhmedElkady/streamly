@@ -30,6 +30,17 @@ type TemplateInput struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	Scene       *overlay.Scene `json:"scene"`
+	Account     Account        `json:"-"` // images must be theirs; unset = system
+}
+
+// checkerFor is assetChecker limited to the account's images.
+func (s *OverlayService) checkerFor(acc Account) func(string) error {
+	return func(id string) error {
+		if acc.UserID != "" && !acc.Owns("media_assets", id) {
+			return errors.New("the chosen image no longer exists")
+		}
+		return s.assetChecker(id)
+	}
 }
 
 func (s *OverlayService) assetChecker(id string) error {
@@ -92,7 +103,7 @@ func (s *OverlayService) validate(in *TemplateInput) error {
 			return fieldError("scene", "Element ids must be UUIDs.")
 		}
 	}
-	if err := overlay.Validate(in.Scene, s.assetChecker, fontChecker); err != nil {
+	if err := overlay.Validate(in.Scene, s.checkerFor(in.Account), fontChecker); err != nil {
 		return fieldError("scene", strings.TrimPrefix(err.Error(), overlay.ErrInvalidScene.Error()+": "))
 	}
 	return nil
@@ -106,7 +117,7 @@ func (s *OverlayService) Create(in TemplateInput, userID string) (*models.Overla
 		return nil, err
 	}
 	t := &models.OverlayTemplate{Model: models.Model{ID: models.NewID()}, Name: in.Name, Description: in.Description,
-		Canvas: in.Scene.Canvas, SchemaVersion: overlay.SchemaVersion, CreatedBy: &userID}
+		Canvas: in.Scene.Canvas, SchemaVersion: overlay.SchemaVersion, CreatedBy: &userID, OwnerID: optional(userID)}
 	err := facades.Orm().Transaction(func(tx orm.Query) error {
 		if err := tx.Create(t); err != nil {
 			return err
@@ -279,9 +290,9 @@ func (s *OverlayService) RenderStatic(ctx context.Context, sl overlay.StaticLaye
 }
 
 // Preview renders one frame of a scene over a source (or a test pattern).
-func (s *OverlayService) Preview(ctx context.Context, sc *overlay.Scene, sourceID string, atMs int64) ([]byte, error) {
+func (s *OverlayService) Preview(ctx context.Context, acc Account, sc *overlay.Scene, sourceID string, atMs int64) ([]byte, error) {
 	if sc != nil {
-		if err := overlay.Validate(sc, s.assetChecker, fontChecker); err != nil {
+		if err := overlay.Validate(sc, s.checkerFor(acc), fontChecker); err != nil {
 			return nil, fieldError("scene", strings.TrimPrefix(err.Error(), overlay.ErrInvalidScene.Error()+": "))
 		}
 	}

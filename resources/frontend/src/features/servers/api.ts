@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTopic } from '@/hooks/use-realtime'
+import { useCan } from '@/features/auth/api'
 import { api } from '@/lib/api'
 
 export interface HostMetrics {
@@ -50,7 +51,9 @@ export function useServers() {
       qc.setQueryData<Server[]>(['servers'], (list) => list?.map((s) => (s.id === e.data.server_id ? { ...s, status: e.data.status! } : s)))
     }
   })
-  return useQuery({ queryKey: ['servers'], queryFn: () => api.get<Server[]>('servers'), retry: false })
+  // Customers can't see servers: don't ask (it would only answer 403).
+  const canView = useCan('servers.view')
+  return useQuery({ queryKey: ['servers'], queryFn: () => api.get<Server[]>('servers'), retry: false, enabled: canView })
 }
 
 export function useServerMetrics(id: string, minutes: number) {

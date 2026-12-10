@@ -19,7 +19,7 @@ func NewSourceController() *SourceController { return &SourceController{svc: ser
 
 func (c *SourceController) Index(ctx http.Context) http.Response {
 	var sources []models.Source
-	q := facades.Orm().Query().Order("created_at desc")
+	q := account(ctx).Scope(facades.Orm().Query(), "owner_id").Order("created_at desc")
 	if search := ctx.Request().Query("search"); search != "" {
 		q = q.Where("name LIKE ?", "%"+search+"%")
 	}
@@ -49,6 +49,7 @@ func (c *SourceController) Store(ctx http.Context) http.Response {
 	if res, ok := bind(ctx, &in); !ok {
 		return res
 	}
+	in.Account = account(ctx)
 	src, err := c.svc.Create(ctx, in, userID(ctx))
 	if err != nil {
 		return fail(ctx, err)
@@ -61,6 +62,7 @@ func (c *SourceController) Update(ctx http.Context) http.Response {
 	if res, ok := bind(ctx, &in); !ok {
 		return res
 	}
+	in.Account = account(ctx)
 	src, err := c.svc.Update(ctx, ctx.Request().Route("id"), in)
 	if err != nil {
 		return fail(ctx, err)

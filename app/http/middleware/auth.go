@@ -31,6 +31,7 @@ func Authenticate() http.Middleware {
 		}
 		ctx.WithValue(api.UserKey, &user)
 		ctx.WithValue(api.PermissionsKey, perms)
+		ctx.WithValue(api.AccountKey, services.AccountFor(user.ID, perms))
 		ctx.Request().Next()
 	})
 }
@@ -54,4 +55,28 @@ func Can(abilities ...string) http.Middleware {
 func CurrentUser(ctx http.Context) *models.User {
 	user, _ := ctx.Value(api.UserKey).(*models.User)
 	return user
+}
+
+// CurrentAccount returns the account the request acts for.
+func CurrentAccount(ctx http.Context) services.Account {
+	if a, ok := ctx.Value(api.AccountKey).(services.Account); ok {
+		return a
+	}
+	return services.Account{UserID: "-"} // sees nothing
+}
+
+// Owns answers 404 unless the current account owns the row named by the
+// route parameter (default "id") in table. Must run after Authenticate.
+func Owns(table string, param ...string) http.Middleware {
+	name := "id"
+	if len(param) > 0 {
+		name = param[0]
+	}
+	return newMiddleware("streamly:owns:"+table+":"+name, func(ctx http.Context) {
+		if !CurrentAccount(ctx).Owns(table, ctx.Request().Route(name)) {
+			api.Abort(ctx, http.StatusNotFound, api.CodeNotFound, "Not found.")
+			return
+		}
+		ctx.Request().Next()
+	})
 }

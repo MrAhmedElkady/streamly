@@ -70,6 +70,9 @@ func (s *MediaService) BeginUpload(userID, filename string, size int64, folderID
 	if size > s.maxVideoBytes() {
 		return nil, fieldError("size", fmt.Sprintf("Files can be at most %d MB.", s.maxVideoBytes()>>20))
 	}
+	if err := CheckStorage(userID, size); err != nil {
+		return nil, err
+	}
 	if folderID != nil && *folderID != "" {
 		if ok, _ := facades.Orm().Query().Model(&models.MediaFolder{}).Where("id", *folderID).Exists(); !ok {
 			return nil, fieldError("folder_id", "That folder doesn't exist.")
@@ -225,7 +228,7 @@ func (s *MediaService) CompleteUpload(ctx context.Context, id, userID string) (*
 	asset := &models.MediaAsset{
 		Model: models.Model{ID: models.NewID()}, FolderID: up.FolderID, Kind: string(kind), Name: truncate(name, 200),
 		OriginalFilename: up.Filename, MimeType: mime, SizeBytes: up.Size, SHA256: sum, StoragePath: rel,
-		Metadata: map[string]any{}, Status: "processing", UploadedBy: &up.UserID,
+		Metadata: map[string]any{}, Status: "processing", UploadedBy: &up.UserID, OwnerID: optional(up.UserID),
 	}
 	if probe != nil {
 		if probe.Video != nil {
@@ -331,7 +334,7 @@ func (s *MediaService) makeThumbnail(id string) {
 	if err == nil {
 		a.ThumbnailPath = &rel
 	}
-	s.p.Hub.Publish("media", "media.ready", AssetResource(&a), false)
+	PublishOwned("media", a.OwnerID, "media.ready", AssetResource(&a), false)
 }
 
 func (s *MediaService) Find(id string) (*models.MediaAsset, error) {
@@ -411,7 +414,7 @@ func (s *MediaService) Delete(id string) error {
 
 // ---- folders
 
-func (s *MediaService) CreateFolder(name string, parentID *string) (*models.MediaFolder, error) {
+func (s *MediaService) CreateFolder(name string, parentID *string, ownerID string) (*models.MediaFolder, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 80 || strings.ContainsAny(name, "/\\") {
 		return nil, fieldError("name", "Enter a folder name up to 80 characters, without slashes.")
@@ -419,7 +422,7 @@ func (s *MediaService) CreateFolder(name string, parentID *string) (*models.Medi
 	if parentID != nil && *parentID == "" {
 		parentID = nil
 	}
-	f := &models.MediaFolder{Model: models.Model{ID: models.NewID()}, Name: name, ParentID: parentID}
+	f := &models.MediaFolder{Model: models.Model{ID: models.NewID()}, Name: name, ParentID: parentID, OwnerID: optional(ownerID)}
 	if err := facades.Orm().Query().Create(f); err != nil {
 		if sqlitedb.IsUnique(err, "media_folders_name_unique") {
 			return nil, fieldError("name", "A folder with this name already exists here.")

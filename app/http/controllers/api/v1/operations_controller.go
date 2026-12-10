@@ -104,8 +104,9 @@ func (c *OperationsController) RecentEvents(ctx http.Context) http.Response {
 		models.BroadcastEvent
 		BroadcastName string `json:"broadcast_name"`
 	}
+	cond, args := account(ctx).SQL("b.owner_id")
 	err := facades.Orm().Query().Raw(`SELECT e.*, b.name AS broadcast_name FROM broadcast_events e
-		JOIN broadcasts b ON b.id = e.broadcast_id ORDER BY e.id DESC LIMIT 25`).Scan(&rows)
+		JOIN broadcasts b ON b.id = e.broadcast_id WHERE 1 = 1`+cond+` ORDER BY e.id DESC LIMIT 25`, args...).Scan(&rows)
 	if err != nil {
 		return fail(ctx, err)
 	}
@@ -122,6 +123,9 @@ func (c *OperationsController) RecentEvents(ctx http.Context) http.Response {
 func (c *OperationsController) Schedules(ctx http.Context) http.Response {
 	var list []models.BroadcastSchedule
 	q := facades.Orm().Query().Order("next_run_at")
+	if acc := account(ctx); !acc.All {
+		q = q.Where("broadcast_id IN (SELECT id FROM broadcasts WHERE owner_id = ?)", acc.UserID)
+	}
 	if b := ctx.Request().Query("broadcast_id"); b != "" {
 		q = q.Where("broadcast_id", b)
 	}
@@ -141,7 +145,7 @@ func (c *OperationsController) Calendar(ctx http.Context) http.Response {
 	if err1 != nil || err2 != nil || !to.After(from) {
 		return api.Fail(ctx, http.StatusBadRequest, api.CodeValidation, "from and to must be RFC 3339 times with from < to.")
 	}
-	occ, err := services.Schedules().Occurrences(from, to)
+	occ, err := services.Schedules().Occurrences(account(ctx), from, to)
 	if err != nil {
 		return fail(ctx, err)
 	}
@@ -152,6 +156,9 @@ func (c *OperationsController) SaveSchedule(ctx http.Context) http.Response {
 	var in services.ScheduleInput
 	if res, ok := bind(ctx, &in); !ok {
 		return res
+	}
+	if err := account(ctx).CheckField("broadcast_id", "broadcasts", in.BroadcastID); err != nil {
+		return fail(ctx, err)
 	}
 	sc, err := services.Schedules().Save(ctx.Request().Route("id"), in, userID(ctx))
 	if err != nil {
@@ -174,15 +181,17 @@ func (c *OperationsController) Notifications(ctx http.Context) http.Response {
 		models.Notification
 		Read bool `json:"read"`
 	}
+	cond, args := account(ctx).SQL("n.owner_id")
 	err := facades.Orm().Query().Raw(`SELECT n.*, (r.user_id IS NOT NULL) AS read FROM notifications n
 		LEFT JOIN notification_reads r ON r.notification_id = n.id AND r.user_id = ?
-		ORDER BY n.created_at DESC LIMIT 50`, userID(ctx)).Scan(&rows)
+		WHERE 1 = 1`+cond+` ORDER BY n.created_at DESC LIMIT 50`, append([]any{userID(ctx)}, args...)...).Scan(&rows)
 	if err != nil {
 		return fail(ctx, err)
 	}
 	var unread int64
 	_ = facades.Orm().Query().Raw(`SELECT count(*) FROM notifications n WHERE n.created_at > ago(30 * 86400)
-		AND NOT EXISTS (SELECT 1 FROM notification_reads r WHERE r.notification_id = n.id AND r.user_id = ?)`, userID(ctx)).Scan(&unread)
+		AND NOT EXISTS (SELECT 1 FROM notification_reads r WHERE r.notification_id = n.id AND r.user_id = ?)`+cond,
+		append([]any{userID(ctx)}, args...)...).Scan(&unread)
 	out := make([]map[string]any, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, map[string]any{"id": r.ID, "type": r.Type, "severity": r.Severity, "title": r.Title, "body": r.Body,
@@ -194,8 +203,9 @@ func (c *OperationsController) Notifications(ctx http.Context) http.Response {
 func (c *OperationsController) MarkRead(ctx http.Context) http.Response {
 	id := ctx.Request().Route("id")
 	if id == "all" {
+		cond, args := account(ctx).SQL("owner_id")
 		_, _ = facades.Orm().Query().Exec(`INSERT INTO notification_reads (notification_id, user_id)
-			SELECT id, ? FROM notifications ON CONFLICT DO NOTHING`, userID(ctx))
+			SELECT id, ? FROM notifications WHERE 1 = 1`+cond+` ON CONFLICT DO NOTHING`, append([]any{userID(ctx)}, args...)...)
 	} else {
 		_, _ = facades.Orm().Query().Exec(`INSERT INTO notification_reads (notification_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING`, id, userID(ctx))
 	}

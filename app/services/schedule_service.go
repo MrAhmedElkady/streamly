@@ -170,7 +170,7 @@ func (s *ScheduleService) refreshBroadcastStatus(broadcastID string) {
 	}
 	if next != st {
 		_, _ = facades.Orm().Query().Model(&models.Broadcast{}).Where("id", broadcastID).Update("status", string(next))
-		s.p.Hub.Publish("overview", "broadcast.status", map[string]any{"broadcast_id": broadcastID, "status": string(next)}, false)
+		PublishOwned("overview", BroadcastOwner(broadcastID), "broadcast.status", map[string]any{"broadcast_id": broadcastID, "status": string(next)}, false)
 	}
 }
 
@@ -276,7 +276,7 @@ type Occurrence struct {
 }
 
 // Occurrences expands every schedule between from and to (max 62 days).
-func (s *ScheduleService) Occurrences(from, to time.Time) ([]Occurrence, error) {
+func (s *ScheduleService) Occurrences(acc Account, from, to time.Time) ([]Occurrence, error) {
 	if to.Sub(from) > 62*24*time.Hour {
 		to = from.Add(62 * 24 * time.Hour)
 	}
@@ -284,8 +284,9 @@ func (s *ScheduleService) Occurrences(from, to time.Time) ([]Occurrence, error) 
 		models.BroadcastSchedule
 		BroadcastName string
 	}
+	cond, args := acc.SQL("b.owner_id")
 	if err := facades.Orm().Query().Raw(`SELECT s.*, b.name AS broadcast_name FROM broadcast_schedules s
-		JOIN broadcasts b ON b.id = s.broadcast_id AND b.deleted_at IS NULL`).Scan(&rows); err != nil {
+		JOIN broadcasts b ON b.id = s.broadcast_id AND b.deleted_at IS NULL`+cond, args...).Scan(&rows); err != nil {
 		return nil, err
 	}
 	out := []Occurrence{}

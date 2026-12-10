@@ -128,6 +128,7 @@ func (c *AuthController) session(ctx http.Context, user *models.User) http.Respo
 		},
 		"roles":       roles,
 		"permissions": perms,
+		"account":     services.MyAccount(user.ID),
 		"csrf_token":  ctx.Request().Session().Token(),
 	})
 }

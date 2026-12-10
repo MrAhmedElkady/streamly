@@ -65,6 +65,7 @@ const (
 	RequestIDKey   contextKey = "request_id"
 	UserKey        contextKey = "user"
 	PermissionsKey contextKey = "permissions"
+	AccountKey     contextKey = "account"
 )
 
 // Paginated wraps a list with meta.

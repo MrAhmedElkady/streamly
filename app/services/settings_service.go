@@ -141,9 +141,9 @@ type ExportFile struct {
 	Broadcasts []ExportedBroadcast `json:"broadcasts"`
 }
 
-func ExportBroadcasts() (*ExportFile, error) {
+func ExportBroadcasts(acc Account) (*ExportFile, error) {
 	var list []models.Broadcast
-	if err := facades.Orm().Query().With("EncodingProfile").With("Sources.Source").With("Destinations.Destination").Order("name").Find(&list); err != nil {
+	if err := acc.Scope(facades.Orm().Query(), "owner_id").With("EncodingProfile").With("Sources.Source").With("Destinations.Destination").Order("name").Find(&list); err != nil {
 		return nil, err
 	}
 	out := &ExportFile{Format: "streamly.broadcasts/v1", ExportedAt: time.Now().UTC(), Broadcasts: []ExportedBroadcast{}}
@@ -185,9 +185,14 @@ type ImportResult struct {
 	Error   string `json:"error,omitempty"`
 }
 
-func lookupID(table, name string) string {
+func lookupID(acc Account, table, name string) string {
 	var id string
-	_ = facades.Orm().Query().Raw(`SELECT id FROM `+table+` WHERE name = ? AND (`+deletedClause(table)+`) ORDER BY created_at LIMIT 1`, name).Scan(&id)
+	cond, args := "", []any{name}
+	if table != "encoding_profiles" {
+		c, a := acc.SQL("owner_id")
+		cond, args = c, append(args, a...)
+	}
+	_ = facades.Orm().Query().Raw(`SELECT id FROM `+table+` WHERE name = ? AND (`+deletedClause(table)+`)`+cond+` ORDER BY created_at LIMIT 1`, args...).Scan(&id)
 	return id
 }
 
@@ -200,7 +205,7 @@ func deletedClause(table string) string {
 
 // ImportBroadcasts creates broadcasts from a file, matching sources,
 // destinations, profiles and overlays by name in this installation.
-func ImportBroadcasts(f ExportFile, userID string) ([]ImportResult, error) {
+func ImportBroadcasts(acc Account, f ExportFile, userID string) ([]ImportResult, error) {
 	if f.Format != "streamly.broadcasts/v1" {
 		return nil, fieldError("format", "This isn't a Streamly broadcast export.")
 	}
@@ -210,30 +215,30 @@ func ImportBroadcasts(f ExportFile, userID string) ([]ImportResult, error) {
 	var results []ImportResult
 	for _, e := range f.Broadcasts {
 		res := ImportResult{Name: e.Name}
-		in := BroadcastInput{Name: e.Name, Description: e.Description, OutputStrategy: e.OutputStrategy, RecoveryPolicy: &e.Recovery}
+		in := BroadcastInput{Name: e.Name, Description: e.Description, OutputStrategy: e.OutputStrategy, RecoveryPolicy: &e.Recovery, Account: acc}
 		missing := []string{}
-		if in.EncodingProfileID = lookupID("encoding_profiles", e.Profile); in.EncodingProfileID == "" {
+		if in.EncodingProfileID = lookupID(acc, "encoding_profiles", e.Profile); in.EncodingProfileID == "" {
 			missing = append(missing, "profile "+e.Profile)
 		}
-		if in.PrimarySourceID = lookupID("sources", e.PrimarySource); in.PrimarySourceID == "" {
+		if in.PrimarySourceID = lookupID(acc, "sources", e.PrimarySource); in.PrimarySourceID == "" {
 			missing = append(missing, "source "+e.PrimarySource)
 		}
 		for _, n := range e.Fallbacks {
-			if id := lookupID("sources", n); id != "" {
+			if id := lookupID(acc, "sources", n); id != "" {
 				in.FallbackSourceIDs = append(in.FallbackSourceIDs, id)
 			} else {
 				missing = append(missing, "source "+n)
 			}
 		}
 		for _, n := range e.Destinations {
-			if id := lookupID("destinations", n); id != "" {
+			if id := lookupID(acc, "destinations", n); id != "" {
 				in.DestinationIDs = append(in.DestinationIDs, id)
 			} else {
 				missing = append(missing, "destination "+n)
 			}
 		}
 		if e.Overlay != "" {
-			if id := lookupID("overlay_templates", e.Overlay); id != "" {
+			if id := lookupID(acc, "overlay_templates", e.Overlay); id != "" {
 				in.OverlayTemplateID = &id
 			} else {
 				missing = append(missing, "overlay "+e.Overlay)

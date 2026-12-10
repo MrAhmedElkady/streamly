@@ -11,5 +11,6 @@ func Migrations() []schema.Migration {
 		&migrations.M20210101000001CreateJobsTable{},
 		&migrations.M20261208000001CreateSchema{},
 		&migrations.M20261209000001CreateIPTVPlaylists{},
+		&migrations.M20261210000001CreateAccounts{},
 	}
 }
