@@ -485,9 +485,36 @@ func (s *MediaService) TakeUpload(id, userID, dest string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil {
 		return "", err
 	}
-	if err := os.Rename(up.TempPath, dest); err != nil {
+	if err := moveFile(up.TempPath, dest); err != nil {
 		return "", err
 	}
 	facades.Cache().Forget("upload:" + id)
 	return up.Filename, nil
+}
+
+// moveFile renames, or copies and removes when src and dest are on
+// different filesystems (rename fails across mounts).
+func moveFile(src, dest string) error {
+	if err := os.Rename(src, dest); err == nil {
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		_ = os.Remove(dest)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(dest)
+		return err
+	}
+	return os.Remove(src)
 }

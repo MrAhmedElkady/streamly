@@ -1177,6 +1177,175 @@
         }
       }
     },
+    "/system/backup/export": {
+      "post": {
+        "summary": "Download an encrypted full backup (form post: passphrase, media, iptv, _token); streams the .stbk file",
+        "tags": [
+          "system"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupExport"
+              }
+            }
+          }
+        },
+        "x-permission": "system.update",
+        "description": "Requires the `system.update` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
+    "/system/backup/check": {
+      "post": {
+        "summary": "Take an uploaded backup ({upload_id} from POST /media-uploads, {passphrase}) and read its summary without changing anything",
+        "tags": [
+          "system"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupFile"
+              }
+            }
+          }
+        },
+        "x-permission": "system.update",
+        "description": "Requires the `system.update` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
+    "/system/backup/restore": {
+      "post": {
+        "summary": "Replace everything with the checked backup ({passphrase, confirm: \"RESTORE\"}); runs in the background and signs everyone out (202)",
+        "tags": [
+          "system"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupFile"
+              }
+            }
+          }
+        },
+        "x-permission": "system.update",
+        "description": "Requires the `system.update` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      },
+      "get": {
+        "summary": "Progress of the last restore",
+        "tags": [
+          "system"
+        ],
+        "x-permission": "system.update",
+        "description": "Requires the `system.update` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
     "/system/server/address": {
       "put": {
         "summary": "Switch to a domain with automatic HTTPS ({domain}) or none ({domain: \"\"}), and/or a port; applied by root like updates, rolled back if the panel doesn't come back (202)",
@@ -5269,6 +5438,48 @@
         ],
         "properties": {
           "data": {}
+        }
+      },
+      "BackupExport": {
+        "type": "object",
+        "required": [
+          "passphrase"
+        ],
+        "properties": {
+          "passphrase": {
+            "type": "string",
+            "minLength": 10,
+            "writeOnly": true,
+            "description": "Needed to restore; Streamly doesn't keep it"
+          },
+          "media": {
+            "type": "boolean",
+            "description": "Include media files (images, videos, fonts)"
+          },
+          "iptv": {
+            "type": "boolean",
+            "description": "Include IPTV playlists added by URL, as their link (they download again on restore)"
+          }
+        }
+      },
+      "BackupFile": {
+        "type": "object",
+        "required": [
+          "passphrase"
+        ],
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "description": "check: the finished chunked upload of the .stbk file"
+          },
+          "passphrase": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "confirm": {
+            "type": "string",
+            "description": "restore: must be RESTORE"
+          }
         }
       },
       "AddressInput": {

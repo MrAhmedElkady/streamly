@@ -11,7 +11,7 @@ import (
 func Commands() []console.Command {
 	return []console.Command{
 		&commands.CreateOwner{},
-		&commands.Backup{},
+		&commands.Backup{}, &commands.ExportBackup{}, &commands.RestoreBackup{},
 		// System seeders only: the dev owner seeder is for `db:seed` in development.
 		&commands.Setup{Migrations: Migrations(), Seeders: []seeder.Seeder{
 			&seeders.RolesAndPermissionsSeeder{}, &seeders.EncodingProfilesSeeder{},

@@ -29,6 +29,12 @@ async function refreshCsrf(): Promise<void> {
   setCsrfToken(res.headers.get(CSRF_HEADER))
 }
 
+/** The session's CSRF token, for plain form posts (file downloads). */
+export async function csrfForForm(): Promise<string> {
+  if (!csrfToken) await refreshCsrf()
+  return csrfToken ?? ''
+}
+
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 async function send<T>(method: Method, path: string, body?: unknown, retried = false): Promise<T> {

@@ -443,6 +443,32 @@ run the same `docker run` again. The volume keeps the data, and migrations run o
 
 ## Back up
 
+### Full backup from the panel (move to another server)
+
+**Settings → Backup** (owner) downloads one encrypted `.stbk` file with
+everything in the panel: accounts and their passwords, teams, plans, API
+tokens, settings (including the Telegram bot and the email server), sources,
+destinations with their stream keys, broadcasts, schedules, Studio overlays,
+alert channels and Telegram links, optionally the media files, and
+optionally the IPTV playlists added by URL as their link (they download
+again on restore). It is encrypted with a passphrase you choose
+(scrypt + AES-256-GCM); Streamly doesn't keep the passphrase.
+
+**Restore** in the same tab: upload the file, enter the passphrase, check the
+summary, type `RESTORE`. It replaces everything (stop broadcasts first),
+keeps a copy of the current database in `/var/lib/streamly/backups`, and
+signs everyone out. Not included: run history, logs, statistics, the audit
+log, remote streaming servers (broadcasts come back on the main server) and
+uploaded IPTV playlist files.
+
+From a shell (big media libraries, or moving servers):
+
+```bash
+sudo -u streamly STREAMLY_BACKUP_PASSPHRASE='…' /opt/streamly/streamly artisan streamly:export --media --iptv --output /tmp/streamly.stbk
+sudo -u streamly STREAMLY_BACKUP_PASSPHRASE='…' /opt/streamly/streamly artisan streamly:restore --file /tmp/streamly.stbk --yes && sudo systemctl restart streamly
+```
+
+
 Three things matter. Back them up to another machine:
 
 | What | Where (install) | Where (Docker) |

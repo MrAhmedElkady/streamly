@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCan, useSession } from '@/features/auth/api'
 import { BroadcastDefaultsSettings, GeneralSettings, ImportExportSettings, NotificationSettings, ServerSettings } from './sections'
 import { ApiTokens } from './ApiTokens'
+import { BackupSettings } from './BackupSettings'
 import { ServerAdmin } from './ServerAdmin'
 import { TeamSettings } from './TeamSettings'
 import { TelegramSettings } from './TelegramSettings'
@@ -37,6 +38,7 @@ export function SettingsPage() {
             <TabsTrigger value="transfer">Import and export</TabsTrigger>
             {canManage && <TabsTrigger value="server">Server</TabsTrigger>}
             {canUpdate && <TabsTrigger value="updates">Updates</TabsTrigger>}
+            {canUpdate && <TabsTrigger value="backup">Backup</TabsTrigger>}
             {canTeam && <TabsTrigger value="team">Team</TabsTrigger>}
             {canTokens && <TabsTrigger value="tokens">API tokens</TabsTrigger>}
             <TabsTrigger value="account">Account</TabsTrigger>
@@ -49,6 +51,7 @@ export function SettingsPage() {
           <TabsContent value="transfer"><ImportExportSettings /></TabsContent>
           {canManage && <TabsContent value="server" className="space-y-4">{canUpdate && <ServerAdmin />}<ServerSettings /></TabsContent>}
           {canUpdate && <TabsContent value="updates"><UpdateSettings /></TabsContent>}
+          {canUpdate && <TabsContent value="backup"><BackupSettings /></TabsContent>}
           {canTeam && <TabsContent value="team"><TeamSettings /></TabsContent>}
           {canTokens && <TabsContent value="tokens"><ApiTokens /></TabsContent>}
           <TabsContent value="account"><AccountSettings /></TabsContent>

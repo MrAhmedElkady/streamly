@@ -39,6 +39,7 @@ func Api() {
 	tg := v1.NewTelegramController()
 	team := v1.NewTeamController()
 	server := v1.NewServerController()
+	backups := v1.NewBackupController()
 
 	router := routeFacade()
 	metrics := v1.NewMetricsController()
@@ -93,6 +94,10 @@ func Api() {
 				r.Middleware(can("system.update")).Get("system/update", system.Update)
 				r.Middleware(can("system.update")).Post("system/update", system.RequestUpdate)
 				r.Middleware(can("system.update")).Get("system/server", server.Show)
+				r.Middleware(can("system.update")).Post("system/backup/export", backups.Export)
+				r.Middleware(can("system.update")).Post("system/backup/check", backups.Check)
+				r.Middleware(can("system.update")).Post("system/backup/restore", backups.Restore)
+				r.Middleware(can("system.update")).Get("system/backup/restore", backups.Status)
 				r.Middleware(can("system.update")).Put("system/server/address", server.SetAddress)
 				r.Middleware(can("system.update")).Put("system/server/mail", server.SetMail)
 				r.Middleware(can("system.update")).Post("system/server/mail/test", server.TestMail)
