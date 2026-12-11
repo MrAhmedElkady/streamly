@@ -176,21 +176,16 @@ away, and re-attaches when it reconnects.
 
 Agents use the standalone `streamly-agent` binary
 (`streamly-agent-linux-<arch>.tar.gz` in each release). It needs no database
-or keys; only FFmpeg and network access to the control plane. An agent can
-also run on the same machine as the control plane:
+or keys; only FFmpeg and network access to the control plane. Install it with
+the one-line command from **Servers → Add server** (`install.sh --agent
+--server URL --token TOKEN`): it installs FFmpeg, puts the agent in
+`/opt/streamly-agent`, keeps its identity in
+`/var/lib/streamly-agent/config.json` and runs it as `streamly-agent.service`.
+An agent can also run on the same machine as the control plane.
 
-```bash
-sudo install -m 0755 streamly-agent /opt/streamly/streamly-agent
-sudo install -d -o streamly -g streamly /var/lib/streamly-agent
-sudo -u streamly /opt/streamly/streamly-agent enroll \
-  --config /var/lib/streamly-agent/config.json \
-  --server https://streamly.example.com --token <Servers → Add server>
-sudo install -m 0644 deploy/systemd/streamly-agent.service /etc/systemd/system/
-sudo systemctl enable --now streamly-agent
-```
-
-Then assign broadcasts to that server (Broadcast → Server). Upgrade the agent
-itself only between broadcasts: restarting it stops its runs.
+Then assign broadcasts to that server (Broadcast → Server). Update the agent
+from Servers (**Update to vX.Y.Z**) or with `install.sh --agent --upgrade`,
+only between broadcasts: restarting it stops its runs.
 
 ## Backup and restore
 

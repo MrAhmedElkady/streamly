@@ -9,6 +9,10 @@
 #    curl -fsSL https://github.com/MrAhmedElkady/streamly/releases/latest/download/install.sh | sudo bash
 #    sudo bash install.sh --domain streamly.example.com --email you@example.com
 #    sudo bash install.sh --help
+#
+#  A remote streaming server (agent) for an existing panel, in one line — copy
+#  it from the panel (Servers → Add server):
+#    curl -fsSL …/install.sh | sudo bash -s -- --agent --server URL --token TOKEN
 # ==============================================================================
 set -Eeuo pipefail
 
@@ -37,6 +41,15 @@ PURGE=false
 SKIP_DEPS=false
 FAILED_SHOWN=false
 REUSE_CONFIG=false  # reinstalling after --uninstall (without --purge): keep keys and data
+AGENT=false        # --agent: install the streaming-server agent, not the panel
+AGENT_SERVER=""
+AGENT_TOKEN=""
+AGENT_NAME=""
+AGENT_DIR="/opt/streamly-agent"
+AGENT_DATA="/var/lib/streamly-agent"
+AGENT_CONFIG="$AGENT_DATA/config.json"
+AGENT_SERVICE="/etc/systemd/system/streamly-agent.service"
+BIN_NAME="streamly"  # the binary download_release unpacks
 ORIGINAL_ARGS=("$@")   # kept for the sudo re-exec; the loop below consumes "$@"
 
 RED=$'\033[0;31m'; GREEN=$'\033[0;32m'; YELLOW=$'\033[1;33m'; BLUE=$'\033[0;34m'
@@ -62,6 +75,15 @@ Usage: sudo bash install.sh [options]
   --uninstall          Remove the service and binary; keeps data and config.
   --purge              With --uninstall: also delete ${DATA_DIR} and ${CONFIG_DIR}.
   --skip-deps          Do not install packages; only check them.
+
+Remote streaming server (agent) for an existing panel:
+  --agent              Install the Streamly agent instead of the panel. Copy the
+                       whole command from the panel: Servers → Add server.
+  --server URL         The panel's address, e.g. http://203.0.113.10:3000.
+  --token TOKEN        Enrollment token from Servers → Add server (single use).
+  --name NAME          Name shown in the panel (default: this machine's hostname).
+  --agent --upgrade    Update the agent (the panel can also do it: Servers → Update).
+  --agent --uninstall  Remove the agent (--purge also forgets its identity).
   -y, --yes            Do not ask questions; use defaults.
   -v, --verbose        Show every command's output.
   -h, --help           This help.
@@ -84,6 +106,13 @@ while [ $# -gt 0 ]; do
 		--version=*) VERSION="${1#*=}" ;;
 		--archive) ARCHIVE="${2:-}"; shift ;;
 		--archive=*) ARCHIVE="${1#*=}" ;;
+		--agent) AGENT=true ;;
+		--server) AGENT_SERVER="${2:-}"; shift ;;
+		--server=*) AGENT_SERVER="${1#*=}" ;;
+		--token) AGENT_TOKEN="${2:-}"; shift ;;
+		--token=*) AGENT_TOKEN="${1#*=}" ;;
+		--name) AGENT_NAME="${2:-}"; shift ;;
+		--name=*) AGENT_NAME="${1#*=}" ;;
 		--upgrade) MODE="upgrade" ;;
 		--reconfigure) MODE="reconfigure" ;;
 		--no-domain) NO_DOMAIN=true ;;
@@ -201,6 +230,9 @@ detect_system() {
 	if [ -d /run/systemd/system ] && command -v systemctl >/dev/null; then
 		ok "systemd is running"
 	else
+		if $AGENT; then
+			fail "systemd is required to run the agent as a service. In a container without systemd, download streamly-agent and start it from your start script: streamly-agent enroll … once, then streamly-agent run (see the README)."
+		fi
 		fail "systemd is required to run Streamly as a service. For containers, use the Docker image instead (see the README)."
 	fi
 
@@ -427,7 +459,7 @@ github_get() { # url output [accept]
 download_release() {
 	if [ -n "$ARCHIVE" ]; then step "Unpacking $ARCHIVE"; else step "Getting Streamly ${VERSION}"; fi
 	TMP_DIR=$(mktemp -d)
-	local asset="streamly-linux-${ARCH}.tar.gz"
+	local asset="${BIN_NAME}-linux-${ARCH}.tar.gz"
 
 	if [ -n "$ARCHIVE" ]; then
 		[ -f "$ARCHIVE" ] || fail "Archive not found: $ARCHIVE"
@@ -459,9 +491,9 @@ download_release() {
 		ok "Checksum verified"
 	fi
 	run "Unpack $asset" tar -xzf "$TMP_DIR/$asset" -C "$TMP_DIR"
-	[ -x "$TMP_DIR/streamly" ] || fail "The archive has no streamly binary."
-	NEW_VERSION=$("$TMP_DIR/streamly" version 2>/dev/null | awk '{print $2}')
-	ok "Streamly ${NEW_VERSION:-unknown} ready to install"
+	[ -x "$TMP_DIR/$BIN_NAME" ] || fail "The archive has no $BIN_NAME binary."
+	NEW_VERSION=$("$TMP_DIR/$BIN_NAME" version 2>/dev/null | awk '{print $2}')
+	ok "${BIN_NAME} ${NEW_VERSION:-unknown} ready to install"
 }
 
 # ------------------------------------------------------------------------------
@@ -1010,6 +1042,172 @@ do_uninstall() {
 	fi
 }
 
+# ------------------------------------------------------------------------------
+# Agent: a remote streaming server for an existing panel
+# ------------------------------------------------------------------------------
+# The agent connects out to the panel (no open ports), runs the broadcasts
+# the panel sends it with FFmpeg, and needs no database. It runs as the
+# streamly user from $AGENT_DIR, which that user owns so the panel's
+# "Update" button can replace the binary; systemd restarts it.
+
+write_agent_service() {
+	cat >"$AGENT_SERVICE" <<EOF
+[Unit]
+Description=Streamly agent (remote streaming server)
+Documentation=https://github.com/${REPO}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$SERVICE_USER
+Group=$SERVICE_USER
+WorkingDirectory=$AGENT_DATA
+Environment=HOME=$AGENT_DATA XDG_CACHE_HOME=$AGENT_DATA/.cache STREAMLY_AGENT_CONFIG=$AGENT_CONFIG
+ExecStart=$AGENT_DIR/streamly-agent run --config $AGENT_CONFIG
+Restart=always
+RestartSec=3
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=45
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=$AGENT_DATA $AGENT_DIR
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	run "systemctl daemon-reload" systemctl daemon-reload
+	ok "Service file written to $AGENT_SERVICE"
+}
+
+agent_user_and_dirs() {
+	if ! id "$SERVICE_USER" >/dev/null 2>&1; then
+		run "Create user $SERVICE_USER" useradd --system --home-dir "$AGENT_DATA" --no-create-home --shell /usr/sbin/nologin "$SERVICE_USER"
+		ok "Created system user $SERVICE_USER"
+	fi
+	install -d -m 0755 -o "$SERVICE_USER" -g "$SERVICE_USER" "$AGENT_DIR"
+	install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$AGENT_DATA"
+	local g
+	for g in video render; do
+		if getent group "$g" >/dev/null && ! grep -qw "$g" <<<"$(id -nG "$SERVICE_USER")"; then
+			usermod -aG "$g" "$SERVICE_USER" >>"$LOG_FILE" 2>&1 && ok "Added $SERVICE_USER to the $g group (GPU access)"
+		fi
+	done
+}
+
+install_agent_binary() {
+	install -m 0755 -o "$SERVICE_USER" -g "$SERVICE_USER" "$TMP_DIR/streamly-agent" "$AGENT_DIR/streamly-agent.new"
+	mv -f "$AGENT_DIR/streamly-agent.new" "$AGENT_DIR/streamly-agent"
+	ln -sf "$AGENT_DIR/streamly-agent" /usr/local/bin/streamly-agent
+	if [ -f "${BASH_SOURCE[0]:-}" ] && [ "$(readlink -f "${BASH_SOURCE[0]}")" != "$AGENT_DIR/install.sh" ]; then
+		install -m 0755 "${BASH_SOURCE[0]}" "$AGENT_DIR/install.sh"
+	fi
+	ok "Installed $AGENT_DIR/streamly-agent (linked as /usr/local/bin/streamly-agent)"
+}
+
+agent_enroll() {
+	local name="${AGENT_NAME:-$(hostname -s 2>/dev/null || hostname)}"
+	if [ -f "$AGENT_CONFIG" ]; then
+		cp -p "$AGENT_CONFIG" "$AGENT_CONFIG.before-$(date -u +%Y%m%d-%H%M%S)"
+		info "This machine was connected to a panel before; connecting it again with the new token"
+	fi
+	local out
+	if ! out=$(runuser -u "$SERVICE_USER" -- env HOME="$AGENT_DATA" "$AGENT_DIR/streamly-agent" enroll \
+		--config "$AGENT_CONFIG" --server "$AGENT_SERVER" --token "$AGENT_TOKEN" --name "$name" 2>&1); then
+		echo "$out" >>"$LOG_FILE"
+		local why; why=$(grep -m1 -i "enroll failed" <<<"$out" | sed 's/^enroll failed: //')
+		fail "The panel refused this server: ${why:-see $LOG_FILE}
+  A token works once and for 30 minutes: make a new one in the panel (Servers → Add server) and run the new command."
+	fi
+	ok "Connected to $AGENT_SERVER as \"$name\""
+}
+
+wait_agent_connected() {
+	local since="$1"
+	for _ in $(seq 1 20); do
+		if grep -q "connected to control plane" <<<"$(journalctl -u streamly-agent --since "$since" --no-pager 2>/dev/null)"; then return 0; fi
+		sleep 1
+	done
+	return 1
+}
+
+do_agent_install() {
+	[ -n "$AGENT_SERVER" ] || fail "Add --server: the panel's address (copy the whole command from Servers → Add server)."
+	[ -n "$AGENT_TOKEN" ] || fail "Add --token: make one in the panel (Servers → Add server)."
+	case "$AGENT_SERVER" in http://*|https://*) ;; *) AGENT_SERVER="http://$AGENT_SERVER" ;; esac
+	AGENT_SERVER="${AGENT_SERVER%/}"
+	if curl -fsS --max-time 10 -o /dev/null "$AGENT_SERVER/api/health/live" 2>>"$LOG_FILE"; then
+		ok "The panel answers at $AGENT_SERVER"
+	else
+		fail "Can't reach the panel at $AGENT_SERVER. Check the address and port, and that the panel's firewall lets this machine in."
+	fi
+	install_dependencies
+	BIN_NAME="streamly-agent"
+	download_release
+	step "Installing the Streamly agent"
+	agent_user_and_dirs
+	systemctl stop streamly-agent >>"$LOG_FILE" 2>&1 || true
+	install_agent_binary
+	agent_enroll
+	write_agent_service
+	step "Starting the agent"
+	local since; since=$(date '+%Y-%m-%d %H:%M:%S')
+	run "Enable and start streamly-agent" systemctl enable --now streamly-agent
+	systemctl restart streamly-agent >>"$LOG_FILE" 2>&1 || true
+	if wait_agent_connected "$since"; then ok "The agent is running and connected to the panel"
+	else
+		journalctl -u streamly-agent -n 40 --no-pager >>"$LOG_FILE" 2>&1 || true
+		warn "The agent started but hasn't connected yet. Check: journalctl -u streamly-agent -n 50"
+	fi
+	printf '\n%s══════════════════════════════════════════════════════════════%s\n' "$GREEN" "$NC"
+	printf '%s  Streamly agent %s is installed%s\n' "$GREEN$BOLD" "${NEW_VERSION:-}" "$NC"
+	printf '%s══════════════════════════════════════════════════════════════%s\n' "$GREEN" "$NC"
+	printf '  Panel:    %s  (Servers: this machine appears there)\n' "$AGENT_SERVER"
+	printf '  Service:  systemctl status streamly-agent · journalctl -u streamly-agent -f\n'
+	printf '  Update:   from the panel (Servers → Update), or: sudo bash %s/install.sh --agent --upgrade\n' "$AGENT_DIR"
+	printf '  Remove:   sudo bash %s/install.sh --agent --uninstall\n\n' "$AGENT_DIR"
+}
+
+do_agent_upgrade() {
+	[ -f "$AGENT_CONFIG" ] || fail "No agent is installed here ($AGENT_CONFIG is missing). Install it with the command from the panel (Servers → Add server)."
+	install_dependencies
+	BIN_NAME="streamly-agent"
+	download_release
+	local old; old=$("$AGENT_DIR/streamly-agent" version 2>/dev/null | awk '{print $2}' || true)
+	step "Updating the agent ${old:-?} → ${NEW_VERSION:-?}"
+	agent_user_and_dirs
+	install_agent_binary
+	write_agent_service
+	run "Restart streamly-agent" systemctl restart streamly-agent
+	ok "The agent runs ${NEW_VERSION:-the new version}"
+}
+
+do_agent_uninstall() {
+	step "Removing the Streamly agent"
+	systemctl disable --now streamly-agent >>"$LOG_FILE" 2>&1 || true
+	rm -f "$AGENT_SERVICE" /usr/local/bin/streamly-agent
+	systemctl daemon-reload >>"$LOG_FILE" 2>&1 || true
+	rm -rf "$AGENT_DIR"
+	ok "Service and binary removed"
+	if $PURGE; then
+		rm -rf "$AGENT_DATA"
+		ok "Identity, cache and logs removed (remove the server in the panel too: Servers → Remove)"
+	else
+		info "Kept $AGENT_DATA (this machine's identity). --uninstall --purge removes it."
+	fi
+}
+
 summary() {
 	local url; url=$(sed -n 's/^APP_URL=//p' "$ENV_FILE")
 	printf '\n%s══════════════════════════════════════════════════════════════%s\n' "$GREEN" "$NC"
@@ -1041,6 +1239,18 @@ main() {
 	echo "=== $(date -u) streamly install.sh $MODE ===" >>"$LOG_FILE"
 
 	printf '%s\n  Streamly installer%s  %s(%s)%s\n' "$BOLD" "$NC" "$DIM" "$REPO" "$NC"
+
+	if $AGENT; then
+		if [ "$MODE" = install ] && [ -z "$AGENT_TOKEN" ] && [ -f "$AGENT_CONFIG" ]; then MODE=upgrade; fi
+		detect_system
+		case "$MODE" in
+			install) do_agent_install ;;
+			upgrade) do_agent_upgrade ;;
+			uninstall) do_agent_uninstall ;;
+			*) fail "--agent works with install (--server, --token), --upgrade or --uninstall." ;;
+		esac
+		return
+	fi
 
 	if [ "$MODE" = install ] && [ -f "$ENV_FILE" ] && [ -x "$INSTALL_DIR/streamly" ]; then
 		info "An existing install was found; upgrading it (your data and settings are kept)."

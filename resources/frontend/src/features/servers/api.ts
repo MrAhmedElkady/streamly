@@ -36,6 +36,10 @@ export interface Server {
   capabilities: { encoders?: string[]; hardware_tried?: Record<string, boolean> }
   active_runs: number
   metrics?: HostMetrics
+  /** Release the agent runs (the panel's own for the local server). */
+  agent_version: string
+  /** The panel's release when the agent runs another one. */
+  update_to: string | null
 }
 
 export interface MetricPoint { at: string; cpu_percent: number; ram_percent: number; net_rx_bps: number; net_tx_bps: number; active_runs: number }

@@ -17,6 +17,7 @@ type StreamingServer struct {
 	Arch              string           `json:"arch"`
 	GoVersion         string           `json:"go_version"`
 	FFmpegVersion     string           `gorm:"column:ffmpeg_version" json:"ffmpeg_version"`
+	AgentVersion      string           `gorm:"column:agent_version" json:"agent_version"`
 	CPUModel          string           `gorm:"column:cpu_model" json:"cpu_model"`
 	CPUCores          int              `gorm:"column:cpu_cores" json:"cpu_cores"`
 	RAMTotalBytes     int64            `gorm:"column:ram_total_bytes" json:"ram_total_bytes"`

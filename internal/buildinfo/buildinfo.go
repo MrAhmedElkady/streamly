@@ -9,14 +9,15 @@ import "os"
 var Version = "dev"
 
 // LightCommand reports whether the process runs a command that needs no
-// configuration: `version`, `healthcheck` and `agent`. They must work on a
+// configuration: `version`, `healthcheck`, `agent` and `enroll` (the same as
+// `agent enroll`). They must work on a
 // machine (or in a probe) that has no APP_KEY or DB_KEY.
 func LightCommand() bool {
 	if len(os.Args) < 2 {
 		return false
 	}
 	switch os.Args[1] {
-	case "version", "--version", "healthcheck", "agent":
+	case "version", "--version", "healthcheck", "agent", "enroll":
 		return true
 	}
 	return false

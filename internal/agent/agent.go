@@ -30,6 +30,7 @@ import (
 	"github.com/coder/websocket"
 
 	"streamly/internal/broadcast"
+	"streamly/internal/buildinfo"
 	"streamly/internal/ffmpeg"
 	"streamly/internal/monitoring"
 	"streamly/internal/node"
@@ -44,18 +45,47 @@ type Config struct {
 	Name       string `json:"name"`
 }
 
+// SystemConfigPath is where install.sh --agent keeps the agent's identity
+// (and, next to it, its cache and logs).
+const SystemConfigPath = "/var/lib/streamly-agent/config.json"
+
 func defaultConfigPath() string {
+	if p := os.Getenv("STREAMLY_AGENT_CONFIG"); p != "" {
+		return p
+	}
+	if _, err := os.Stat(filepath.Dir(SystemConfigPath)); err == nil {
+		return SystemConfigPath
+	}
 	if d, err := os.UserConfigDir(); err == nil {
 		return filepath.Join(d, "streamly-agent", "config.json")
 	}
 	return "streamly-agent.json"
 }
 
+const usage = `Streamly agent: runs broadcasts for a Streamly panel on this machine.
+
+The easy way (installs FFmpeg, the agent and a service, and connects it):
+  curl -fsSL https://github.com/MrAhmedElkady/streamly/releases/latest/download/install.sh | sudo bash -s -- --agent --server URL --token TOKEN
+  (copy the exact command from the panel: Servers → Add server)
+
+By hand:
+  streamly-agent enroll --server URL --token TOKEN [--name NAME]   connect to the panel (once)
+  streamly-agent run                                              run (keep it running, e.g. with systemd)
+  streamly-agent version
+
+Options: --config PATH (default /var/lib/streamly-agent/config.json when it exists),
+         --ffmpeg PATH, --ffprobe PATH
+`
+
 // Main is the entry point for `streamly agent <command>`.
 func Main(args []string) int {
-	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: streamly agent enroll --server URL --token TOKEN [--name NAME] [--config PATH]\n       streamly agent run [--config PATH]")
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprint(os.Stderr, usage)
 		return 2
+	}
+	if args[0] == "version" || args[0] == "--version" {
+		fmt.Println("streamly-agent", buildinfo.Version)
+		return 0
 	}
 	fs := flag.NewFlagSet("agent "+args[0], flag.ContinueOnError)
 	configPath := fs.String("config", defaultConfigPath(), "config file")
@@ -74,7 +104,8 @@ func Main(args []string) int {
 			fmt.Fprintln(os.Stderr, "enroll failed:", err)
 			return 1
 		}
-		fmt.Println("Enrolled. Start the agent with: streamly agent run --config", *configPath)
+		fmt.Println("Enrolled. Start it with: streamly-agent run --config", *configPath)
+		fmt.Println("(install.sh --agent does all of this and runs it as a service.)")
 		return 0
 	case "run":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -85,7 +116,7 @@ func Main(args []string) int {
 		}
 		return 0
 	}
-	fmt.Fprintln(os.Stderr, "unknown agent command", args[0])
+	fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", args[0], usage)
 	return 2
 }
 
@@ -94,7 +125,8 @@ func hostInfo(ffmpegPath, ffprobePath string) node.HostInfo {
 	caps, _ := ffmpeg.Detect(context.Background(), ffmpeg.ExecRunner{}, ffmpegPath, ffprobePath)
 	m := monitoring.NewCollector("/").Sample()
 	return node.HostInfo{Hostname: h, OS: runtime.GOOS, Arch: runtime.GOARCH, GoVersion: runtime.Version(),
-		CPUModel: cpuModel(), CPUCores: runtime.NumCPU(), RAMTotalBytes: m.RAMTotalBytes, Capabilities: caps}
+		CPUModel: cpuModel(), CPUCores: runtime.NumCPU(), RAMTotalBytes: m.RAMTotalBytes, Capabilities: caps,
+		AgentVersion: buildinfo.Version}
 }
 
 func cpuModel() string {
@@ -182,7 +214,7 @@ type Agent struct {
 func Run(ctx context.Context, configPath, ffmpegPath, ffprobePath string, logger *slog.Logger) error {
 	b, err := os.ReadFile(configPath)
 	if err != nil {
-		return fmt.Errorf("read config (run `streamly agent enroll` first): %w", err)
+		return fmt.Errorf("read config (enroll first: streamly-agent enroll --server URL --token TOKEN): %w", err)
 	}
 	var cfg Config
 	if err := json.Unmarshal(b, &cfg); err != nil || cfg.ServerID == "" || len(cfg.PrivateKey) != ed25519.PrivateKeySize {
@@ -371,6 +403,10 @@ func (a *Agent) handle(ctx context.Context, conn *websocket.Conn, env node.Envel
 		var ref node.RunRef
 		_ = json.Unmarshal(env.Payload, &ref)
 		a.reply(ctx, conn, env.ID, a.engine.Stop(ref.RunID), nil)
+	case node.TypeAgentUpdate:
+		var up node.AgentUpdate
+		_ = json.Unmarshal(env.Payload, &up)
+		a.reply(ctx, conn, env.ID, a.update(ctx, up), nil)
 	case node.TypeOverlayText:
 		var ot node.OverlayText
 		_ = json.Unmarshal(env.Payload, &ot)

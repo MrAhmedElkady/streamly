@@ -192,6 +192,7 @@ func Api() {
 				r.Middleware(can("servers.view")).Get("servers/{id}/metrics", ops.ServerMetrics)
 				r.Middleware(can("servers.manage")).Post("servers/enrollment-tokens", agents.CreateToken)
 				r.Middleware(can("servers.manage")).Delete("servers/{id}", agents.RemoveServer)
+				r.Middleware(can("servers.manage")).Post("servers/{id}/update", agents.UpdateServer)
 				r.Middleware(can("broadcasts.view")).Get("events/recent", ops.RecentEvents)
 				r.Middleware(can("broadcasts.view")).Get("schedules", ops.Schedules)
 				r.Middleware(can("broadcasts.view")).Get("schedules/calendar", ops.Calendar)

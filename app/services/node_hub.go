@@ -21,11 +21,13 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/goravel/framework/support/carbon"
+	"golang.org/x/mod/semver"
 
 	"streamly/app/facades"
 	"streamly/app/models"
 	"streamly/app/platform"
 	"streamly/internal/broadcast"
+	"streamly/internal/buildinfo"
 	"streamly/internal/ffmpeg"
 	"streamly/internal/node"
 	"streamly/internal/process"
@@ -163,10 +165,10 @@ func (h *NodeHub) Enroll(in EnrollRequest, ip string) (string, error) {
 		version = in.Host.Capabilities.Version
 	}
 	_, err = facades.Orm().Query().Exec(`INSERT INTO streaming_servers (id, name, kind, hostname, ip_address, os, arch, go_version, ffmpeg_version,
-		cpu_model, cpu_cores, ram_total_bytes, capabilities, public_key, status, max_concurrent_runs)
-		VALUES (?, ?, 'remote', ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 10)`,
+		cpu_model, cpu_cores, ram_total_bytes, capabilities, public_key, status, max_concurrent_runs, agent_version)
+		VALUES (?, ?, 'remote', ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 10, ?)`,
 		id, name, in.Host.Hostname, ip, in.Host.OS, in.Host.Arch, in.Host.GoVersion, version, in.Host.CPUModel, in.Host.CPUCores,
-		in.Host.RAMTotalBytes, string(capsJSON), in.PublicKey)
+		in.Host.RAMTotalBytes, string(capsJSON), in.PublicKey, in.Host.AgentVersion)
 	if err != nil {
 		if sqlitedb.IsUnique(err, "streaming_servers.name") {
 			return "", fieldError("name", "A server with that name already exists.")
@@ -175,6 +177,60 @@ func (h *NodeHub) Enroll(in EnrollRequest, ip string) (string, error) {
 	}
 	_, _ = facades.Orm().Query().Exec(`UPDATE server_enrollment_tokens SET used_by_server_id = ? WHERE id = ?`, id, claimed)
 	return id, nil
+}
+
+// PanelRelease is the release this panel runs ("" for a development build).
+func PanelRelease() string {
+	if semver.IsValid(buildinfo.Version) {
+		return buildinfo.Version
+	}
+	return ""
+}
+
+// AgentInstallScriptURL is the installer of the release this panel runs
+// (the latest one for a development build); `--agent` installs the agent.
+func AgentInstallScriptURL() string {
+	repo := facades.Config().GetString("streamly.update_repo", "MrAhmedElkady/streamly")
+	if semver.IsValid(buildinfo.Version) {
+		return "https://github.com/" + repo + "/releases/download/" + buildinfo.Version + "/install.sh"
+	}
+	return "https://github.com/" + repo + "/releases/latest/download/install.sh"
+}
+
+// UpdateAgent asks a remote server's agent to install the release this
+// panel runs; it restarts by itself (systemd) and reconnects.
+func (h *NodeHub) UpdateAgent(id string) (string, error) {
+	var s models.StreamingServer
+	if err := facades.Orm().Query().Where("id", id).First(&s); err != nil || s.ID == "" {
+		return "", ErrNotFound
+	}
+	if s.Kind != "remote" {
+		return "", &ConflictError{Message: "This server is updated with the panel (Settings → Updates)."}
+	}
+	version := buildinfo.Version
+	if !semver.IsValid(version) {
+		return "", &ConflictError{Message: "This panel is a development build; update the agent by hand (install.sh --agent --upgrade)."}
+	}
+	if s.AgentVersion == version {
+		return "", &ConflictError{Message: "The agent already runs " + version + "."}
+	}
+	var active int64
+	_ = facades.Orm().Query().Raw(`SELECT count(*) FROM broadcast_runs WHERE server_id = ? AND status IN ('starting','live','reconnecting','stopping')`, id).Scan(&active)
+	if active > 0 {
+		return "", &ConflictError{Message: "Stop the broadcasts running on this server first: the agent restarts to update."}
+	}
+	n := h.get(id)
+	if n == nil {
+		return "", &ConflictError{Message: "The server is offline. On it, run: sudo systemctl restart streamly-agent"}
+	}
+	res, err := n.request(node.TypeAgentUpdate, node.AgentUpdate{Version: version, Repo: facades.Config().GetString("streamly.update_repo", "MrAhmedElkady/streamly")}, 6*time.Minute)
+	if err != nil {
+		return "", err
+	}
+	if !res.OK {
+		return "", &ConflictError{Message: "The agent couldn't update: " + res.Error}
+	}
+	return version, nil
 }
 
 // Remove deletes a remote server and drops its connection.
@@ -583,8 +639,9 @@ func (n *RemoteNode) onHello(h node.Hello) {
 		version = h.Host.Capabilities.Version
 	}
 	_, _ = facades.Orm().Query().Exec(`UPDATE streaming_servers SET hostname = ?, os = ?, arch = ?, go_version = ?, ffmpeg_version = ?, cpu_model = ?,
-		cpu_cores = ?, ram_total_bytes = ?, capabilities = ?, status = 'online', last_heartbeat_at = now(), updated_at = now() WHERE id = ?`,
-		h.Host.Hostname, h.Host.OS, h.Host.Arch, h.Host.GoVersion, version, h.Host.CPUModel, h.Host.CPUCores, h.Host.RAMTotalBytes, string(capsJSON), n.id)
+		cpu_cores = ?, ram_total_bytes = ?, capabilities = ?, agent_version = ?, status = 'online', last_heartbeat_at = now(), updated_at = now() WHERE id = ?`,
+		h.Host.Hostname, h.Host.OS, h.Host.Arch, h.Host.GoVersion, version, h.Host.CPUModel, h.Host.CPUCores, h.Host.RAMTotalBytes, string(capsJSON),
+		h.Host.AgentVersion, n.id)
 	// Re-attach runs the agent kept going while we were apart; stop the ones
 	// that ended here meanwhile (e.g. stopped while the server was offline).
 	var stale []string

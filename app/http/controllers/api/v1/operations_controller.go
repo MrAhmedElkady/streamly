@@ -5,11 +5,13 @@ import (
 	"time"
 
 	"github.com/goravel/framework/contracts/http"
+	"golang.org/x/mod/semver"
 
 	"streamly/app/facades"
 	"streamly/app/http/api"
 	"streamly/app/models"
 	"streamly/app/services"
+	"streamly/internal/buildinfo"
 )
 
 type OperationsController struct{}
@@ -57,6 +59,12 @@ func (c *OperationsController) Servers(ctx http.Context) http.Response {
 			"go_version": s.GoVersion, "ffmpeg_version": s.FFmpegVersion, "cpu_model": s.CPUModel, "cpu_cores": s.CPUCores,
 			"ram_total_bytes": s.RAMTotalBytes, "status": s.Status, "max_concurrent_runs": s.MaxConcurrentRuns,
 			"last_heartbeat_at": s.LastHeartbeatAt, "capabilities": s.Capabilities, "active_runs": active, "labels": s.Labels,
+			"agent_version": s.AgentVersion, "update_to": nil,
+		}
+		if s.Kind == "local" {
+			row["agent_version"] = buildinfo.Version
+		} else if semver.IsValid(buildinfo.Version) && s.AgentVersion != buildinfo.Version {
+			row["update_to"] = buildinfo.Version
 		}
 		if hb.RecordedAt != nil {
 			row["metrics"] = map[string]any{"cpu_percent": hb.CPUPercent, "ram_used_bytes": hb.RAMUsedBytes, "disk_used_bytes": hb.DiskUsedBytes,

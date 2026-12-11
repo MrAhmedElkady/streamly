@@ -17,12 +17,14 @@ func main() {
 		return
 	}
 
-	// `streamly agent …` runs a remote broadcast node. It needs no database,
-	// so it starts before (and instead of) the Goravel application.
-	// Goravel still checks APP_KEY in a package init before this line runs;
-	// on agent machines use the standalone cmd/streamly-agent binary instead.
+	// `streamly agent …` runs a remote broadcast node. It needs no database
+	// or APP_KEY, so it starts before (and instead of) the Goravel
+	// application. `streamly enroll …` is the same as `streamly agent enroll`.
 	if len(os.Args) > 1 && os.Args[1] == "agent" {
 		os.Exit(agent.Main(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "enroll" {
+		os.Exit(agent.Main(os.Args[1:]))
 	}
 
 	// `streamly healthcheck [URL]` exits 0 when the URL answers 2xx. It lets

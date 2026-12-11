@@ -68,13 +68,23 @@ function ServerCard({ server: s }: { server: Server }) {
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border px-5 py-3">
         <div className="min-w-0 flex-1">
           <h2 className="flex items-center gap-2 text-lg font-medium">{s.name}<span className="text-xs font-normal text-muted-foreground">{s.kind === 'local' ? 'This server' : 'Remote'}</span></h2>
-          <p className="truncate text-xs text-muted-foreground">{s.hostname}, {s.os}/{s.arch}, {s.cpu_cores} cores{s.cpu_model ? `, ${s.cpu_model}` : ''}</p>
+          <p className="truncate text-xs text-muted-foreground">
+            {s.hostname}, {s.os}/{s.arch}, {s.cpu_cores} cores{s.cpu_model ? `, ${s.cpu_model}` : ''}
+            {s.agent_version && <> · Streamly {s.agent_version}</>}
+          </p>
         </div>
         <span className="inline-flex items-center gap-1.5 text-xs"><span className={cn('size-2 rounded-full', st.dot)} />{st.label}</span>
         <span className="tabular text-xs text-muted-foreground">{s.active_runs} of {s.max_concurrent_runs} broadcasts</span>
         <span className="text-xs text-subtle-foreground">heartbeat {timeAgo(s.last_heartbeat_at)}</span>
+        {s.kind === 'remote' && s.update_to && <UpdateAgent server={s} />}
         {s.kind === 'remote' && <RemoveServer server={s} />}
       </div>
+      {s.kind === 'remote' && (s.status === 'offline' || s.status === 'pending') && (
+        <p className="border-b border-border px-5 py-2 text-xs text-muted-foreground">
+          {s.status === 'pending' ? 'Waiting for the agent to connect.' : 'The agent isn’t connected.'} On that machine:{' '}
+          <code className="font-mono text-foreground">sudo systemctl restart streamly-agent</code> · logs: <code className="font-mono text-foreground">journalctl -u streamly-agent -n 50</code>
+        </p>
+      )}
       <div className="grid gap-6 px-5 py-4 md:grid-cols-4">
         <Meter label="CPU" value={m?.cpu_percent ?? NaN} detail={m ? `load ${m.load_1.toFixed(2)}` : ''} />
         <Meter label="Memory" value={m && ramTotal ? (m.ram_used_bytes / ramTotal) * 100 : NaN} detail={m ? `${formatBytes(m.ram_used_bytes)} of ${formatBytes(ramTotal)}` : ''} />
@@ -115,6 +125,29 @@ function ServerCard({ server: s }: { server: Server }) {
   )
 }
 
+function UpdateAgent({ server }: { server: Server }) {
+  const can = useCan('servers.manage')
+  const qc = useQueryClient()
+  const [busy, setBusy] = useState(false)
+  if (!can) return null
+  const offline = server.status !== 'online' && server.status !== 'degraded'
+  return (
+    <ConfirmDialog
+      trigger={<Button variant="outline" size="sm" disabled={busy || offline} title={offline ? 'The server is offline' : undefined}>{busy ? 'Updating…' : `Update to ${server.update_to}`}</Button>}
+      title={`Update ${server.name} to ${server.update_to}?`}
+      description={`It runs ${server.agent_version || 'an older version'}. The agent downloads ${server.update_to} (checked against the release's checksums), restarts and reconnects in a few seconds. Broadcasts on it must be stopped first.`}
+      confirmLabel="Update"
+      onConfirm={() => {
+        setBusy(true)
+        return api.post(`servers/${server.id}/update`)
+          .then(() => { toast.success(`${server.name} is updating`, { description: 'It reconnects in a few seconds.' }); setTimeout(() => qc.invalidateQueries({ queryKey: ['servers'] }), 8000) })
+          .catch((e) => toast.error(e.message))
+          .finally(() => setBusy(false))
+      }}
+    />
+  )
+}
+
 function RemoveServer({ server }: { server: Server }) {
   const can = useCan('servers.manage')
   const qc = useQueryClient()
@@ -123,7 +156,7 @@ function RemoveServer({ server }: { server: Server }) {
     <ConfirmDialog
       trigger={<Button variant="ghost" size="sm" className="text-status-fail">Remove</Button>}
       title={`Remove ${server.name}?`}
-      description="Its agent is disconnected and can't come back without enrolling again. Broadcasts assigned to it move back to this server when you edit them."
+      description="Its agent is disconnected and can't come back without a new token. Broadcasts assigned to it move back to this server when you edit them. To remove the agent from that machine too: sudo bash /opt/streamly-agent/install.sh --agent --uninstall --purge"
       confirmLabel="Remove server"
       destructive
       onConfirm={() => api.delete(`servers/${server.id}`).then(() => { toast.success('Server removed'); qc.invalidateQueries({ queryKey: ['servers'] }) }).catch((e) => toast.error(e.message))}

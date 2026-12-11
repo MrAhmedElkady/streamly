@@ -483,6 +483,49 @@ run the same `docker run` again. The volume keeps the data, and migrations run o
 
 ## Back up
 
+### More streaming servers (one command each)
+
+The panel can run broadcasts on other Linux machines (amd64 or ARM): each one
+runs the small **Streamly agent**, connects out to the panel (no open ports
+needed on it) and is controlled from **Servers** — which broadcasts run there,
+its CPU/memory/network, updates and removal.
+
+1. In the panel: **Servers → Add server**, give it a name (optional).
+2. On the new machine, paste the command it shows, as root:
+
+   ```bash
+   curl -fsSL https://github.com/MrAhmedElkady/streamly/releases/download/vX.Y.Z/install.sh \
+     | sudo bash -s -- --agent --server http://PANEL:3000 --token stk_… --name edge-1 --version vX.Y.Z
+   ```
+
+   It installs FFmpeg and the agent, connects it to the panel and keeps it
+   running as a service (`streamly-agent`). The machine shows up in Servers
+   within seconds. The token works once, for 30 minutes.
+3. Pick that server on a broadcast (Broadcast → Server).
+
+**Updating:** when the panel is updated, each server shows **Update to vX.Y.Z**:
+the agent downloads the same release, checks it against the release's
+checksums and restarts (stop its broadcasts first). By hand:
+`sudo bash /opt/streamly-agent/install.sh --agent --upgrade`.
+
+**Removing:** Servers → Remove, then on that machine
+`sudo bash /opt/streamly-agent/install.sh --agent --uninstall --purge`.
+
+**Offline?** On that machine: `sudo systemctl restart streamly-agent`, and
+`journalctl -u streamly-agent -n 50` for the reason.
+
+Good to know:
+- The agent fetches the broadcast's source itself, from its own network. An
+  IPTV line locked to a country (`FORCED_COUNTRY`) only works on agents in that
+  country.
+- `streamly-agent` is the agent; `streamly` is the panel. On a machine that
+  has the panel, `streamly enroll …` (or `streamly agent enroll …`) works too.
+- Use https for the panel (Settings → Server) when agents are on other
+  networks: stream keys travel over that connection.
+- In a container without systemd: download `streamly-agent-linux-<arch>.tar.gz`,
+  run `streamly-agent enroll --server URL --token TOKEN` once, then keep
+  `streamly-agent run` running from your start script.
+
 ### Move to another server (server to server)
 
 The easiest way to move: the new server copies the old one by itself.

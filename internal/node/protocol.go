@@ -27,6 +27,7 @@ const (
 	TypeRunStart    = "run.start"
 	TypeRunStop     = "run.stop"
 	TypeOverlayText = "overlay.text"
+	TypeAgentUpdate = "agent.update" // install another release and restart
 
 	// agent → control
 	TypeHeartbeat  = "heartbeat"
@@ -86,6 +87,7 @@ type HostInfo struct {
 	CPUCores      int                  `json:"cpu_cores"`
 	RAMTotalBytes int64                `json:"ram_total_bytes"`
 	Capabilities  *ffmpeg.Capabilities `json:"capabilities,omitempty"`
+	AgentVersion  string               `json:"agent_version,omitempty"` // release of the agent ("dev" for a build)
 }
 
 type Hello struct {
@@ -128,6 +130,12 @@ type Result struct {
 	OK    bool            `json:"ok"`
 	Error string          `json:"error,omitempty"`
 	Data  json.RawMessage `json:"data,omitempty"`
+}
+
+// AgentUpdate asks the agent to install Version from Repo's releases.
+type AgentUpdate struct {
+	Version string `json:"version"`
+	Repo    string `json:"repo"`
 }
 
 type RunRef struct {

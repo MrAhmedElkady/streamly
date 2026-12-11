@@ -50,7 +50,17 @@ func (c *AgentController) CreateToken(ctx http.Context) http.Response {
 	if err != nil {
 		return fail(ctx, err)
 	}
-	return api.Data(ctx, http.StatusCreated, http.Json{"token": token, "expires_at": exp.Format(time.RFC3339)})
+	return api.Data(ctx, http.StatusCreated, http.Json{"token": token, "expires_at": exp.Format(time.RFC3339),
+		"install_script_url": services.AgentInstallScriptURL(), "version": services.PanelRelease()})
+}
+
+// UpdateServer installs this panel's release on a remote server's agent.
+func (c *AgentController) UpdateServer(ctx http.Context) http.Response {
+	v, err := services.Nodes().UpdateAgent(ctx.Request().Route("id"))
+	if err != nil {
+		return fail(ctx, err)
+	}
+	return api.Data(ctx, http.StatusAccepted, http.Json{"version": v})
 }
 
 func (c *AgentController) RemoveServer(ctx http.Context) http.Response {

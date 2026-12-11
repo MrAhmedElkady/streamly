@@ -4166,7 +4166,7 @@
     },
     "/servers/enrollment-tokens": {
       "post": {
-        "summary": "Create a one-time agent enrollment token",
+        "summary": "Create a one-time agent enrollment token (30 minutes), with the installer URL and this panel's release for the one-line install: curl -fsSL {install_script_url} | sudo bash -s -- --agent --server URL --token TOKEN --version VERSION",
         "tags": [
           "Servers"
         ],
@@ -4207,6 +4207,53 @@
           "Servers"
         ],
         "operationId": "delete_servers_by_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "x-permission": "servers.manage",
+        "description": "Requires the `servers.manage` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
+    "/servers/{id}/update": {
+      "post": {
+        "summary": "Update a remote server's agent to this panel's release; it downloads it, checks the checksum and restarts (stop its broadcasts first)",
+        "tags": [
+          "Servers"
+        ],
+        "operationId": "post_servers_by_id_update",
         "parameters": [
           {
             "name": "id",
