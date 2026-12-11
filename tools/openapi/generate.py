@@ -324,10 +324,65 @@ def parse_routes():
     return out
 
 
+TAG_OF = {
+    "broadcasts": "Broadcasts", "sources": "Sources", "iptv": "IPTV playlists", "destinations": "Destinations",
+    "destination": "Destinations", "media": "Media", "fonts": "Media", "overlay": "Studio overlays", "schedules": "Schedules",
+    "notification": "Notifications", "notifications": "Notifications", "telegram": "Notifications",
+    "accounts": "Accounts and teams", "account": "Accounts and teams", "plans": "Accounts and teams", "team": "Accounts and teams",
+    "api": "API tokens", "auth": "Authentication", "servers": "Servers", "events": "Servers", "analytics": "Analytics",
+    "system": "System", "settings": "System", "encoding": "System",
+}
+
+TAGS = [
+    {"name": "Broadcasts", "description": "A broadcast takes a source, encodes it once (with its Studio overlay) and sends it to its destinations. Start, stop, restart, adjust it on air, and read its runs, events, logs and statistics."},
+    {"name": "Sources", "description": "What broadcasts play: HLS/IPTV links, RTMP and SRT inputs, media files and playlists. Probe them, preview them, take a frame."},
+    {"name": "IPTV playlists", "description": "Saved M3U lists of any size, browsed by group and kind, with channels added as sources."},
+    {"name": "Destinations", "description": "Where broadcasts go: Telegram, YouTube, Facebook, Twitch, Kick or any RTMP(S)/SRT server. Stream keys are write-only."},
+    {"name": "Media", "description": "The media library: images, videos, audio and fonts, uploaded in resumable chunks."},
+    {"name": "Studio overlays", "description": "Overlay scenes (text, images, tickers, clocks) drawn on the video, with a real FFmpeg preview."},
+    {"name": "Schedules", "description": "Start broadcasts automatically, once or on a repeating rule, optionally for a set duration."},
+    {"name": "Notifications", "description": "The in-app inbox, your alert channels (Telegram, email, webhook) and the Streamly Telegram bot."},
+    {"name": "Accounts and teams", "description": "Your account's plan and usage, your team, and (owner) every account and plan."},
+    {"name": "API tokens", "description": "Tokens for scripts, bots and AI agents: Authorization: Bearer stly_…"},
+    {"name": "Authentication", "description": "Session sign-in for the web app. API clients use a token instead."},
+    {"name": "Servers", "description": "Streaming servers (this one and remote agents), their load, and recent events."},
+    {"name": "Analytics", "description": "Streaming time, reliability per destination and server load over a period."},
+    {"name": "System", "description": "Version and updates, FFmpeg capabilities, encoding profiles, settings, server address, email, backups."},
+]
+
+EXAMPLES = {
+    "GET /broadcasts": {"data": [{"id": "01a2…", "name": "Match night", "status": "live", "encoding_profile": {"id": "01a1…", "name": "1080p 30fps (4.5 Mbps)"},
+        "current_run": {"id": "01a3…", "status": "live", "attempt": 1, "live_at": "2026-12-10 20:00:04.120"},
+        "sources": [{"role": "primary", "source": {"id": "01a4…", "name": "beIN Sports 1", "type": "hls"}}],
+        "destinations": [{"enabled": True, "destination": {"id": "01a5…", "name": "Telegram channel", "platform": "telegram"}}]}]},
+    "POST /broadcasts/{id}/start": {"data": {"id": "01a3…", "status": "starting", "attempt": 1, "trigger": "api"}},
+    "POST /broadcasts/{id}/stop": {"data": {"stopped": True}},
+    "GET /sources": {"data": [{"id": "01a4…", "name": "beIN Sports 1", "type": "hls", "url": "http://provider.example/live/user/****/1234.ts",
+        "health_status": "healthy", "probe": {"video": {"codec": "h264", "width": 1920, "height": 1080, "fps": 25}, "audio": {"codec": "aac"}}}]},
+    "GET /destinations": {"data": [{"id": "01a5…", "name": "Telegram channel", "platform": "telegram", "rtmp_url": "rtmps://dc4-1.rtmp.t.me/s/",
+        "has_stream_key": True, "stream_key_hint": "****6789", "enabled": True, "health_status": "healthy"}]},
+    "GET /account": {"data": {"all_accounts": False, "tenant_id": "01a6…", "account_name": "Cairo Sports", "is_holder": True,
+        "plan": {"name": "Basic", "max_live_broadcasts": 2, "max_sources": 20}, "expires_at": "2027-01-09 21:35:26",
+        "usage": {"live_broadcasts": 1, "broadcasts": 4, "sources": 9, "destinations": 3, "storage_bytes": 52428800, "members": 2}}},
+    "POST /api-tokens": {"data": {"token": {"id": "01a7…", "name": "Telegram bot", "prefix": "stly_ZPgp", "abilities": ["broadcasts.view", "broadcasts.control"]},
+        "secret": "stly_ZPgp…(40 characters, shown once)"}},
+    "GET /auth/me": {"data": {"user": {"id": "01a6…", "name": "Ahmed", "email": "you@example.com"}, "roles": ["customer"],
+        "permissions": ["broadcasts.view", "broadcasts.control"], "csrf_token": ""}},
+}
+
+
+def operation_id(verb, path):
+    words = [verb.lower()] + [("by_" + w[1:-1]) if w.startswith("{") else w for w in path.strip("/").replace("-", "_").split("/") if w]
+    return "_".join(words)
+
+
 def operation(verb, path, perm):
     key = f"{verb} {path}"
     public = key in ("GET /auth/csrf", "POST /auth/login")
-    op = {"summary": SUMMARIES.get(key, key), "tags": [path.strip("/").split("/")[0].split("-")[0]]}
+    first = path.strip("/").split("/")[0].split("-")[0]
+    op = {"summary": SUMMARIES.get(key, key), "tags": [TAG_OF.get(first, first.capitalize())], "operationId": operation_id(verb, path)}
+    if key in EXAMPLES:
+        op["x-example-response"] = EXAMPLES[key]
     params = [{"name": p, "in": "path", "required": True, "schema": {"type": "string"}} for p in re.findall(r"{(\w+)}", path)]
     if verb != "GET":
         params.append({"$ref": "#/components/parameters/Csrf"})  # session clients only
@@ -386,6 +441,7 @@ def main():
         "servers": [{"url": "/api/v1"}],
         "security": [{"apiToken": []}, {"session": []}],
         "paths": paths,
+        "tags": TAGS,
         "components": COMPONENTS,
     }
     # JSON is valid YAML 1.2; keeping it JSON avoids a YAML dependency.

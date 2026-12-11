@@ -24,8 +24,9 @@
       "get": {
         "summary": "Get the CSRF token for this session",
         "tags": [
-          "auth"
+          "Authentication"
         ],
+        "operationId": "get_auth_csrf",
         "security": [],
         "responses": {
           "200": {
@@ -44,8 +45,9 @@
       "post": {
         "summary": "Sign in with email and password",
         "tags": [
-          "auth"
+          "Authentication"
         ],
+        "operationId": "post_auth_login",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -85,8 +87,26 @@
       "get": {
         "summary": "Current user, roles and permissions",
         "tags": [
-          "auth"
+          "Authentication"
         ],
+        "operationId": "get_auth_me",
+        "x-example-response": {
+          "data": {
+            "user": {
+              "id": "01a6…",
+              "name": "Ahmed",
+              "email": "you@example.com"
+            },
+            "roles": [
+              "customer"
+            ],
+            "permissions": [
+              "broadcasts.view",
+              "broadcasts.control"
+            ],
+            "csrf_token": ""
+          }
+        },
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
@@ -107,8 +127,9 @@
       "post": {
         "summary": "Sign out",
         "tags": [
-          "auth"
+          "Authentication"
         ],
+        "operationId": "post_auth_logout",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -137,8 +158,9 @@
       "get": {
         "summary": "Application name, environment and framework version",
         "tags": [
-          "system"
+          "System"
         ],
+        "operationId": "get_system_info",
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
@@ -159,8 +181,31 @@
       "get": {
         "summary": "The signed-in account: plan, expiry, usage, and whether it sees every account",
         "tags": [
-          "account"
+          "Accounts and teams"
         ],
+        "operationId": "get_account",
+        "x-example-response": {
+          "data": {
+            "all_accounts": false,
+            "tenant_id": "01a6…",
+            "account_name": "Cairo Sports",
+            "is_holder": true,
+            "plan": {
+              "name": "Basic",
+              "max_live_broadcasts": 2,
+              "max_sources": 20
+            },
+            "expires_at": "2027-01-09 21:35:26",
+            "usage": {
+              "live_broadcasts": 1,
+              "broadcasts": 4,
+              "sources": 9,
+              "destinations": 3,
+              "storage_bytes": 52428800,
+              "members": 2
+            }
+          }
+        },
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
@@ -181,8 +226,9 @@
       "get": {
         "summary": "Members of your account's team with their roles; meta has the roles you may give, the plan and usage",
         "tags": [
-          "team"
+          "Accounts and teams"
         ],
+        "operationId": "get_team",
         "x-permission": "team.manage",
         "description": "Requires the `team.manage` permission.",
         "responses": {
@@ -206,8 +252,9 @@
       "post": {
         "summary": "Add a team member (name, email, password, role from meta.roles); they share the account's data within their role",
         "tags": [
-          "team"
+          "Accounts and teams"
         ],
+        "operationId": "post_team",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -254,8 +301,9 @@
       "put": {
         "summary": "Change a member's role, name, email, password (empty keeps it) or disabled",
         "tags": [
-          "team"
+          "Accounts and teams"
         ],
+        "operationId": "put_team_by_id",
         "parameters": [
           {
             "name": "id",
@@ -311,8 +359,9 @@
       "delete": {
         "summary": "Remove a member: they can't sign in, their tokens and Telegram links end",
         "tags": [
-          "team"
+          "Accounts and teams"
         ],
+        "operationId": "delete_team_by_id",
         "parameters": [
           {
             "name": "id",
@@ -357,8 +406,9 @@
       "get": {
         "summary": "The Streamly bot (set up? @name) and your linked Telegram chats",
         "tags": [
-          "telegram"
+          "Notifications"
         ],
+        "operationId": "get_telegram",
         "x-permission": "notifications.manage",
         "description": "Requires the `notifications.manage` permission.",
         "responses": {
@@ -384,8 +434,9 @@
       "put": {
         "summary": "Set the Streamly bot's token from @BotFather (checked with Telegram), or remove it with an empty token",
         "tags": [
-          "telegram"
+          "Notifications"
         ],
+        "operationId": "put_telegram_bot",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -432,8 +483,9 @@
       "post": {
         "summary": "A one-time code (15 minutes) and t.me link that links a Telegram chat to your account",
         "tags": [
-          "telegram"
+          "Notifications"
         ],
+        "operationId": "post_telegram_link",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -467,8 +519,9 @@
       "delete": {
         "summary": "Unlink one of your Telegram chats",
         "tags": [
-          "telegram"
+          "Notifications"
         ],
+        "operationId": "delete_telegram_links_by_id",
         "parameters": [
           {
             "name": "id",
@@ -513,8 +566,9 @@
       "get": {
         "summary": "Your API tokens (never the secrets)",
         "tags": [
-          "api"
+          "API tokens"
         ],
+        "operationId": "get_api_tokens",
         "x-permission": "api_tokens.manage",
         "description": "Requires the `api_tokens.manage` permission.",
         "responses": {
@@ -538,8 +592,23 @@
       "post": {
         "summary": "Create an API token; the response holds the secret, shown only this once",
         "tags": [
-          "api"
+          "API tokens"
         ],
+        "operationId": "post_api_tokens",
+        "x-example-response": {
+          "data": {
+            "token": {
+              "id": "01a7…",
+              "name": "Telegram bot",
+              "prefix": "stly_ZPgp",
+              "abilities": [
+                "broadcasts.view",
+                "broadcasts.control"
+              ]
+            },
+            "secret": "stly_ZPgp…(40 characters, shown once)"
+          }
+        },
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -586,8 +655,9 @@
       "delete": {
         "summary": "Revoke an API token now",
         "tags": [
-          "api"
+          "API tokens"
         ],
+        "operationId": "delete_api_tokens_by_id",
         "parameters": [
           {
             "name": "id",
@@ -632,8 +702,9 @@
       "get": {
         "summary": "All user accounts with role, plan, expiry and usage (owner)",
         "tags": [
-          "accounts"
+          "Accounts and teams"
         ],
+        "operationId": "get_accounts",
         "x-permission": "users.manage",
         "description": "Requires the `users.manage` permission.",
         "responses": {
@@ -657,8 +728,9 @@
       "post": {
         "summary": "Create an account: a customer (own data, plan limits) or staff (admin, operator, viewer, owner)",
         "tags": [
-          "accounts"
+          "Accounts and teams"
         ],
+        "operationId": "post_accounts",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -705,8 +777,9 @@
       "get": {
         "summary": "One account with role, plan and usage",
         "tags": [
-          "accounts"
+          "Accounts and teams"
         ],
+        "operationId": "get_accounts_by_id",
         "parameters": [
           {
             "name": "id",
@@ -743,8 +816,9 @@
       "put": {
         "summary": "Edit an account: email, password (empty keeps it), role, plan, expiry, disabled",
         "tags": [
-          "accounts"
+          "Accounts and teams"
         ],
+        "operationId": "put_accounts_by_id",
         "parameters": [
           {
             "name": "id",
@@ -800,8 +874,9 @@
       "delete": {
         "summary": "Delete an account; its broadcasts stop",
         "tags": [
-          "accounts"
+          "Accounts and teams"
         ],
+        "operationId": "delete_accounts_by_id",
         "parameters": [
           {
             "name": "id",
@@ -846,8 +921,9 @@
       "post": {
         "summary": "Extend an account by its plan's duration, or by {days}",
         "tags": [
-          "accounts"
+          "Accounts and teams"
         ],
+        "operationId": "post_accounts_by_id_renew",
         "parameters": [
           {
             "name": "id",
@@ -892,8 +968,9 @@
       "get": {
         "summary": "Plans (limits for customer accounts; 0 = unlimited)",
         "tags": [
-          "plans"
+          "Accounts and teams"
         ],
+        "operationId": "get_plans",
         "x-permission": "users.manage",
         "description": "Requires the `users.manage` permission.",
         "responses": {
@@ -917,8 +994,9 @@
       "post": {
         "summary": "Create a plan",
         "tags": [
-          "plans"
+          "Accounts and teams"
         ],
+        "operationId": "post_plans",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -965,8 +1043,9 @@
       "put": {
         "summary": "Update a plan",
         "tags": [
-          "plans"
+          "Accounts and teams"
         ],
+        "operationId": "put_plans_by_id",
         "parameters": [
           {
             "name": "id",
@@ -1022,8 +1101,9 @@
       "delete": {
         "summary": "Delete a plan no account uses",
         "tags": [
-          "plans"
+          "Accounts and teams"
         ],
+        "operationId": "delete_plans_by_id",
         "parameters": [
           {
             "name": "id",
@@ -1068,8 +1148,9 @@
       "get": {
         "summary": "Running version, latest release, update progress (?refresh=1 checks GitHub now)",
         "tags": [
-          "system"
+          "System"
         ],
+        "operationId": "get_system_update",
         "requestBody": {
           "required": true,
           "content": {
@@ -1106,8 +1187,9 @@
       "post": {
         "summary": "Install a release through the install.sh updater (owner; body {version})",
         "tags": [
-          "system"
+          "System"
         ],
+        "operationId": "post_system_update",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -1154,8 +1236,9 @@
       "get": {
         "summary": "Server address (domain, HTTPS, port, change status) and email settings (owner)",
         "tags": [
-          "system"
+          "System"
         ],
+        "operationId": "get_system_server",
         "x-permission": "system.update",
         "description": "Requires the `system.update` permission.",
         "responses": {
@@ -1181,8 +1264,9 @@
       "post": {
         "summary": "Download an encrypted full backup (form post: passphrase, media, iptv, _token); streams the .stbk file",
         "tags": [
-          "system"
+          "System"
         ],
+        "operationId": "post_system_backup_export",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -1229,8 +1313,9 @@
       "post": {
         "summary": "Take an uploaded backup ({upload_id} from POST /media-uploads, {passphrase}) and read its summary without changing anything",
         "tags": [
-          "system"
+          "System"
         ],
+        "operationId": "post_system_backup_check",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -1277,8 +1362,9 @@
       "post": {
         "summary": "Replace everything with the checked backup ({passphrase, confirm: \"RESTORE\"}); runs in the background and signs everyone out (202)",
         "tags": [
-          "system"
+          "System"
         ],
+        "operationId": "post_system_backup_restore",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -1323,8 +1409,9 @@
       "get": {
         "summary": "Progress of the last restore",
         "tags": [
-          "system"
+          "System"
         ],
+        "operationId": "get_system_backup_restore",
         "x-permission": "system.update",
         "description": "Requires the `system.update` permission.",
         "responses": {
@@ -1350,8 +1437,9 @@
       "put": {
         "summary": "Switch to a domain with automatic HTTPS ({domain}) or none ({domain: \"\"}), and/or a port; applied by root like updates, rolled back if the panel doesn't come back (202)",
         "tags": [
-          "system"
+          "System"
         ],
+        "operationId": "put_system_server_address",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -1398,8 +1486,9 @@
       "put": {
         "summary": "Email server (SMTP) for notifications; an empty password keeps the current one, an empty host turns email off",
         "tags": [
-          "system"
+          "System"
         ],
+        "operationId": "put_system_server_mail",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -1446,8 +1535,9 @@
       "post": {
         "summary": "Send a test email to yourself",
         "tags": [
-          "system"
+          "System"
         ],
+        "operationId": "post_system_server_mail_test",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -1481,8 +1571,9 @@
       "get": {
         "summary": "Detected FFmpeg version, encoders, protocols and filters",
         "tags": [
-          "system"
+          "System"
         ],
+        "operationId": "get_system_capabilities",
         "x-permission": "servers.view",
         "description": "Requires the `servers.view` permission.",
         "responses": {
@@ -1508,8 +1599,9 @@
       "get": {
         "summary": "Encoding profiles",
         "tags": [
-          "encoding"
+          "System"
         ],
+        "operationId": "get_encoding_profiles",
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
@@ -1530,8 +1622,31 @@
       "get": {
         "summary": "List sources",
         "tags": [
-          "sources"
+          "Sources"
         ],
+        "operationId": "get_sources",
+        "x-example-response": {
+          "data": [
+            {
+              "id": "01a4…",
+              "name": "beIN Sports 1",
+              "type": "hls",
+              "url": "http://provider.example/live/user/****/1234.ts",
+              "health_status": "healthy",
+              "probe": {
+                "video": {
+                  "codec": "h264",
+                  "width": 1920,
+                  "height": 1080,
+                  "fps": 25
+                },
+                "audio": {
+                  "codec": "aac"
+                }
+              }
+            }
+          ]
+        },
         "x-permission": "sources.view",
         "description": "Requires the `sources.view` permission.",
         "responses": {
@@ -1555,8 +1670,9 @@
       "post": {
         "summary": "Create a source",
         "tags": [
-          "sources"
+          "Sources"
         ],
+        "operationId": "post_sources",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -1603,8 +1719,9 @@
       "get": {
         "summary": "Get a source (URL credentials redacted)",
         "tags": [
-          "sources"
+          "Sources"
         ],
+        "operationId": "get_sources_by_id",
         "parameters": [
           {
             "name": "id",
@@ -1641,8 +1758,9 @@
       "put": {
         "summary": "Update a source",
         "tags": [
-          "sources"
+          "Sources"
         ],
+        "operationId": "put_sources_by_id",
         "parameters": [
           {
             "name": "id",
@@ -1698,8 +1816,9 @@
       "delete": {
         "summary": "Delete a source",
         "tags": [
-          "sources"
+          "Sources"
         ],
+        "operationId": "delete_sources_by_id",
         "parameters": [
           {
             "name": "id",
@@ -1747,8 +1866,9 @@
       "post": {
         "summary": "Read a small IPTV/M3U playlist (URL max 16 MB, or text) and list its channels; saves nothing. Use /iptv-playlists for big lists",
         "tags": [
-          "sources"
+          "Sources"
         ],
+        "operationId": "post_sources_m3u",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -1795,8 +1915,9 @@
       "post": {
         "summary": "Create sources from chosen playlist channels (up to 200); probed one at a time",
         "tags": [
-          "sources"
+          "Sources"
         ],
+        "operationId": "post_sources_import",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -1843,8 +1964,9 @@
       "get": {
         "summary": "Saved IPTV playlists with download status and counts",
         "tags": [
-          "iptv"
+          "IPTV playlists"
         ],
+        "operationId": "get_iptv_playlists",
         "x-permission": "sources.view",
         "description": "Requires the `sources.view` permission.",
         "responses": {
@@ -1868,8 +1990,9 @@
       "post": {
         "summary": "Save a playlist from a URL, a chunked upload or text; downloads and indexes in the background (any size up to STREAMLY_PLAYLIST_MAX_MB)",
         "tags": [
-          "iptv"
+          "IPTV playlists"
         ],
+        "operationId": "post_iptv_playlists",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -1916,8 +2039,9 @@
       "get": {
         "summary": "A playlist with its groups (in playlist order, ?kind=live|movie|series) and counts per kind",
         "tags": [
-          "iptv"
+          "IPTV playlists"
         ],
+        "operationId": "get_iptv_playlists_by_id",
         "parameters": [
           {
             "name": "id",
@@ -1954,8 +2078,9 @@
       "delete": {
         "summary": "Delete a saved playlist (sources added from it stay)",
         "tags": [
-          "iptv"
+          "IPTV playlists"
         ],
+        "operationId": "delete_iptv_playlists_by_id",
         "parameters": [
           {
             "name": "id",
@@ -2000,8 +2125,9 @@
       "get": {
         "summary": "One page of channels: ?group=&kind=live|movie|series&search=&page=1&per_page=100 (max 500); meta has total and pages. URLs are shown with credentials hidden",
         "tags": [
-          "iptv"
+          "IPTV playlists"
         ],
+        "operationId": "get_iptv_playlists_by_id_channels",
         "parameters": [
           {
             "name": "id",
@@ -2040,8 +2166,9 @@
       "get": {
         "summary": "A channel's full link, for copying (includes the account's credentials)",
         "tags": [
-          "iptv"
+          "IPTV playlists"
         ],
+        "operationId": "get_iptv_playlists_by_id_channels_by_index_url",
         "parameters": [
           {
             "name": "id",
@@ -2088,8 +2215,9 @@
       "get": {
         "summary": "Play a channel: index.m3u8 starts a light 360p HLS preview, then its segments",
         "tags": [
-          "iptv"
+          "IPTV playlists"
         ],
+        "operationId": "get_iptv_playlists_by_id_channels_by_index_preview_by_file",
         "parameters": [
           {
             "name": "id",
@@ -2144,8 +2272,9 @@
       "delete": {
         "summary": "Stop a channel preview now (frees the IPTV connection)",
         "tags": [
-          "iptv"
+          "IPTV playlists"
         ],
+        "operationId": "delete_iptv_playlists_by_id_channels_by_index_preview",
         "parameters": [
           {
             "name": "id",
@@ -2198,8 +2327,9 @@
       "post": {
         "summary": "Download a URL playlist again; the old copy stays browsable until the new one is ready",
         "tags": [
-          "iptv"
+          "IPTV playlists"
         ],
+        "operationId": "post_iptv_playlists_by_id_refresh",
         "parameters": [
           {
             "name": "id",
@@ -2244,8 +2374,9 @@
       "post": {
         "summary": "Add chosen channels ({indexes}) or a whole group ({group}, up to 200) as sources",
         "tags": [
-          "iptv"
+          "IPTV playlists"
         ],
+        "operationId": "post_iptv_playlists_by_id_import",
         "parameters": [
           {
             "name": "id",
@@ -2303,8 +2434,9 @@
       "post": {
         "summary": "Probe a source with ffprobe now",
         "tags": [
-          "sources"
+          "Sources"
         ],
+        "operationId": "post_sources_by_id_probe",
         "parameters": [
           {
             "name": "id",
@@ -2349,8 +2481,9 @@
       "get": {
         "summary": "Live 360p HLS preview of a source (index.m3u8 starts it; segments follow). Stops when idle",
         "tags": [
-          "sources"
+          "Sources"
         ],
+        "operationId": "get_sources_by_id_preview_by_file",
         "parameters": [
           {
             "name": "id",
@@ -2397,8 +2530,9 @@
       "delete": {
         "summary": "Stop a source preview now (frees the IPTV connection)",
         "tags": [
-          "sources"
+          "Sources"
         ],
+        "operationId": "delete_sources_by_id_preview",
         "parameters": [
           {
             "name": "id",
@@ -2443,8 +2577,9 @@
       "get": {
         "summary": "JPEG: the latest frame of the source from a broadcast using it on this server (about 1 per second)",
         "tags": [
-          "sources"
+          "Sources"
         ],
+        "operationId": "get_sources_by_id_frame",
         "parameters": [
           {
             "name": "id",
@@ -2483,8 +2618,9 @@
       "get": {
         "summary": "Supported platforms and their ingest URLs",
         "tags": [
-          "destination"
+          "Destinations"
         ],
+        "operationId": "get_destination_platforms",
         "x-permission": "destinations.view",
         "description": "Requires the `destinations.view` permission.",
         "responses": {
@@ -2510,8 +2646,23 @@
       "get": {
         "summary": "List destinations (stream keys never returned)",
         "tags": [
-          "destinations"
+          "Destinations"
         ],
+        "operationId": "get_destinations",
+        "x-example-response": {
+          "data": [
+            {
+              "id": "01a5…",
+              "name": "Telegram channel",
+              "platform": "telegram",
+              "rtmp_url": "rtmps://dc4-1.rtmp.t.me/s/",
+              "has_stream_key": true,
+              "stream_key_hint": "****6789",
+              "enabled": true,
+              "health_status": "healthy"
+            }
+          ]
+        },
         "x-permission": "destinations.view",
         "description": "Requires the `destinations.view` permission.",
         "responses": {
@@ -2535,8 +2686,9 @@
       "post": {
         "summary": "Create a destination",
         "tags": [
-          "destinations"
+          "Destinations"
         ],
+        "operationId": "post_destinations",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -2583,8 +2735,9 @@
       "get": {
         "summary": "Get a destination",
         "tags": [
-          "destinations"
+          "Destinations"
         ],
+        "operationId": "get_destinations_by_id",
         "parameters": [
           {
             "name": "id",
@@ -2621,8 +2774,9 @@
       "put": {
         "summary": "Update a destination",
         "tags": [
-          "destinations"
+          "Destinations"
         ],
+        "operationId": "put_destinations_by_id",
         "parameters": [
           {
             "name": "id",
@@ -2678,8 +2832,9 @@
       "delete": {
         "summary": "Delete a destination",
         "tags": [
-          "destinations"
+          "Destinations"
         ],
+        "operationId": "delete_destinations_by_id",
         "parameters": [
           {
             "name": "id",
@@ -2727,8 +2882,9 @@
       "post": {
         "summary": "Test reachability and the stream key without going live",
         "tags": [
-          "destinations"
+          "Destinations"
         ],
+        "operationId": "post_destinations_by_id_test",
         "parameters": [
           {
             "name": "id",
@@ -2773,8 +2929,9 @@
       "get": {
         "summary": "Recent outputs to this destination",
         "tags": [
-          "destinations"
+          "Destinations"
         ],
+        "operationId": "get_destinations_by_id_history",
         "parameters": [
           {
             "name": "id",
@@ -2813,8 +2970,9 @@
       "get": {
         "summary": "List media assets",
         "tags": [
-          "media"
+          "Media"
         ],
+        "operationId": "get_media",
         "x-permission": "media.view",
         "description": "Requires the `media.view` permission.",
         "responses": {
@@ -2840,8 +2998,9 @@
       "get": {
         "summary": "Get a media asset",
         "tags": [
-          "media"
+          "Media"
         ],
+        "operationId": "get_media_by_id",
         "parameters": [
           {
             "name": "id",
@@ -2878,8 +3037,9 @@
       "put": {
         "summary": "Rename or move a media asset",
         "tags": [
-          "media"
+          "Media"
         ],
+        "operationId": "put_media_by_id",
         "parameters": [
           {
             "name": "id",
@@ -2922,8 +3082,9 @@
       "delete": {
         "summary": "Delete a media asset",
         "tags": [
-          "media"
+          "Media"
         ],
+        "operationId": "delete_media_by_id",
         "parameters": [
           {
             "name": "id",
@@ -2968,8 +3129,9 @@
       "get": {
         "summary": "Download a media asset",
         "tags": [
-          "media"
+          "Media"
         ],
+        "operationId": "get_media_by_id_file",
         "parameters": [
           {
             "name": "id",
@@ -3008,8 +3170,9 @@
       "get": {
         "summary": "Thumbnail of a media asset",
         "tags": [
-          "media"
+          "Media"
         ],
+        "operationId": "get_media_by_id_thumbnail",
         "parameters": [
           {
             "name": "id",
@@ -3048,8 +3211,9 @@
       "post": {
         "summary": "Begin a chunked upload",
         "tags": [
-          "media"
+          "Media"
         ],
+        "operationId": "post_media_uploads",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -3083,8 +3247,9 @@
       "get": {
         "summary": "Upload progress (bytes received)",
         "tags": [
-          "media"
+          "Media"
         ],
+        "operationId": "get_media_uploads_by_upload",
         "parameters": [
           {
             "name": "upload",
@@ -3121,8 +3286,9 @@
       "put": {
         "summary": "Send one chunk (Content-Range, at most 4 MB)",
         "tags": [
-          "media"
+          "Media"
         ],
+        "operationId": "put_media_uploads_by_upload",
         "parameters": [
           {
             "name": "upload",
@@ -3167,8 +3333,9 @@
       "post": {
         "summary": "Finish an upload: content is sniffed, validated and stored",
         "tags": [
-          "media"
+          "Media"
         ],
+        "operationId": "post_media_uploads_by_upload_complete",
         "parameters": [
           {
             "name": "upload",
@@ -3213,8 +3380,9 @@
       "get": {
         "summary": "List media folders",
         "tags": [
-          "media"
+          "Media"
         ],
+        "operationId": "get_media_folders",
         "x-permission": "media.view",
         "description": "Requires the `media.view` permission.",
         "responses": {
@@ -3238,8 +3406,9 @@
       "post": {
         "summary": "Create a media folder",
         "tags": [
-          "media"
+          "Media"
         ],
+        "operationId": "post_media_folders",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -3273,8 +3442,9 @@
       "put": {
         "summary": "Rename a media folder",
         "tags": [
-          "media"
+          "Media"
         ],
+        "operationId": "put_media_folders_by_id",
         "parameters": [
           {
             "name": "id",
@@ -3317,8 +3487,9 @@
       "delete": {
         "summary": "Delete an empty media folder",
         "tags": [
-          "media"
+          "Media"
         ],
+        "operationId": "delete_media_folders_by_id",
         "parameters": [
           {
             "name": "id",
@@ -3366,8 +3537,9 @@
       "get": {
         "summary": "Fonts available to overlays, with script coverage",
         "tags": [
-          "fonts"
+          "Media"
         ],
+        "operationId": "get_fonts",
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
@@ -3388,8 +3560,9 @@
       "get": {
         "summary": "Font file (studio preview)",
         "tags": [
-          "fonts"
+          "Media"
         ],
+        "operationId": "get_fonts_by_id_file",
         "parameters": [
           {
             "name": "id",
@@ -3423,8 +3596,9 @@
       "get": {
         "summary": "List overlay templates",
         "tags": [
-          "overlay"
+          "Studio overlays"
         ],
+        "operationId": "get_overlay_templates",
         "x-permission": "overlays.view",
         "description": "Requires the `overlays.view` permission.",
         "responses": {
@@ -3448,8 +3622,9 @@
       "post": {
         "summary": "Create an overlay template",
         "tags": [
-          "overlay"
+          "Studio overlays"
         ],
+        "operationId": "post_overlay_templates",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -3496,8 +3671,9 @@
       "get": {
         "summary": "Get an overlay template with its scene",
         "tags": [
-          "overlay"
+          "Studio overlays"
         ],
+        "operationId": "get_overlay_templates_by_id",
         "parameters": [
           {
             "name": "id",
@@ -3534,8 +3710,9 @@
       "put": {
         "summary": "Update an overlay template",
         "tags": [
-          "overlay"
+          "Studio overlays"
         ],
+        "operationId": "put_overlay_templates_by_id",
         "parameters": [
           {
             "name": "id",
@@ -3591,8 +3768,9 @@
       "delete": {
         "summary": "Delete an overlay template",
         "tags": [
-          "overlay"
+          "Studio overlays"
         ],
+        "operationId": "delete_overlay_templates_by_id",
         "parameters": [
           {
             "name": "id",
@@ -3637,8 +3815,9 @@
       "post": {
         "summary": "Duplicate an overlay template",
         "tags": [
-          "overlay"
+          "Studio overlays"
         ],
+        "operationId": "post_overlay_templates_by_id_duplicate",
         "parameters": [
           {
             "name": "id",
@@ -3683,8 +3862,9 @@
       "post": {
         "summary": "Render a scene to PNG with FFmpeg (the exact on-air output)",
         "tags": [
-          "overlay"
+          "Studio overlays"
         ],
+        "operationId": "post_overlay_preview",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -3718,8 +3898,9 @@
       "get": {
         "summary": "Current frame of a source as JPEG (studio background)",
         "tags": [
-          "sources"
+          "Sources"
         ],
+        "operationId": "get_sources_by_id_snapshot",
         "parameters": [
           {
             "name": "id",
@@ -3758,8 +3939,9 @@
       "get": {
         "summary": "Streaming servers with their latest metrics",
         "tags": [
-          "servers"
+          "Servers"
         ],
+        "operationId": "get_servers",
         "x-permission": "servers.view",
         "description": "Requires the `servers.view` permission.",
         "responses": {
@@ -3785,8 +3967,9 @@
       "get": {
         "summary": "Metric history of a server",
         "tags": [
-          "servers"
+          "Servers"
         ],
+        "operationId": "get_servers_by_id_metrics",
         "parameters": [
           {
             "name": "id",
@@ -3825,8 +4008,9 @@
       "post": {
         "summary": "Create a one-time agent enrollment token",
         "tags": [
-          "servers"
+          "Servers"
         ],
+        "operationId": "post_servers_enrollment_tokens",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -3860,8 +4044,9 @@
       "delete": {
         "summary": "Remove a remote server",
         "tags": [
-          "servers"
+          "Servers"
         ],
+        "operationId": "delete_servers_by_id",
         "parameters": [
           {
             "name": "id",
@@ -3906,8 +4091,9 @@
       "get": {
         "summary": "Recent broadcast events across all broadcasts",
         "tags": [
-          "events"
+          "Servers"
         ],
+        "operationId": "get_events_recent",
         "x-permission": "broadcasts.view",
         "description": "Requires the `broadcasts.view` permission.",
         "responses": {
@@ -3933,8 +4119,9 @@
       "get": {
         "summary": "List schedules",
         "tags": [
-          "schedules"
+          "Schedules"
         ],
+        "operationId": "get_schedules",
         "x-permission": "broadcasts.view",
         "description": "Requires the `broadcasts.view` permission.",
         "responses": {
@@ -3958,8 +4145,9 @@
       "post": {
         "summary": "Create a schedule",
         "tags": [
-          "schedules"
+          "Schedules"
         ],
+        "operationId": "post_schedules",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -4006,8 +4194,9 @@
       "get": {
         "summary": "Expanded schedule occurrences in a date range",
         "tags": [
-          "schedules"
+          "Schedules"
         ],
+        "operationId": "get_schedules_calendar",
         "x-permission": "broadcasts.view",
         "description": "Requires the `broadcasts.view` permission.",
         "responses": {
@@ -4033,8 +4222,9 @@
       "put": {
         "summary": "Update a schedule",
         "tags": [
-          "schedules"
+          "Schedules"
         ],
+        "operationId": "put_schedules_by_id",
         "parameters": [
           {
             "name": "id",
@@ -4090,8 +4280,9 @@
       "delete": {
         "summary": "Delete a schedule",
         "tags": [
-          "schedules"
+          "Schedules"
         ],
+        "operationId": "delete_schedules_by_id",
         "parameters": [
           {
             "name": "id",
@@ -4136,8 +4327,9 @@
       "get": {
         "summary": "Notifications for the current user",
         "tags": [
-          "notifications"
+          "Notifications"
         ],
+        "operationId": "get_notifications",
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
@@ -4158,8 +4350,9 @@
       "post": {
         "summary": "Mark a notification read",
         "tags": [
-          "notifications"
+          "Notifications"
         ],
+        "operationId": "post_notifications_by_id_read",
         "parameters": [
           {
             "name": "id",
@@ -4199,8 +4392,9 @@
       "get": {
         "summary": "Your notification channels (secrets redacted); meta lists the events you can choose",
         "tags": [
-          "notification"
+          "Notifications"
         ],
+        "operationId": "get_notification_channels",
         "x-permission": "notifications.manage",
         "description": "Requires the `notifications.manage` permission.",
         "responses": {
@@ -4224,8 +4418,9 @@
       "post": {
         "summary": "Create a notification channel",
         "tags": [
-          "notification"
+          "Notifications"
         ],
+        "operationId": "post_notification_channels",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -4272,8 +4467,9 @@
       "put": {
         "summary": "Update a notification channel",
         "tags": [
-          "notification"
+          "Notifications"
         ],
+        "operationId": "put_notification_channels_by_id",
         "parameters": [
           {
             "name": "id",
@@ -4329,8 +4525,9 @@
       "delete": {
         "summary": "Delete a notification channel",
         "tags": [
-          "notification"
+          "Notifications"
         ],
+        "operationId": "delete_notification_channels_by_id",
         "parameters": [
           {
             "name": "id",
@@ -4375,8 +4572,9 @@
       "post": {
         "summary": "Send a test notification",
         "tags": [
-          "notification"
+          "Notifications"
         ],
+        "operationId": "post_notification_channels_by_id_test",
         "parameters": [
           {
             "name": "id",
@@ -4421,8 +4619,9 @@
       "get": {
         "summary": "Totals, daily series, destination reliability and host load for a range",
         "tags": [
-          "analytics"
+          "Analytics"
         ],
+        "operationId": "get_analytics",
         "x-permission": "analytics.view",
         "description": "Requires the `analytics.view` permission.",
         "responses": {
@@ -4448,8 +4647,9 @@
       "get": {
         "summary": "Runs in a range as CSV",
         "tags": [
-          "analytics"
+          "Analytics"
         ],
+        "operationId": "get_analytics_runs.csv",
         "x-permission": "analytics.view",
         "description": "Requires the `analytics.view` permission.",
         "responses": {
@@ -4475,8 +4675,9 @@
       "get": {
         "summary": "Settings; server environment only with settings.manage",
         "tags": [
-          "settings"
+          "System"
         ],
+        "operationId": "get_settings",
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
@@ -4497,8 +4698,9 @@
       "put": {
         "summary": "Change one setting",
         "tags": [
-          "settings"
+          "System"
         ],
+        "operationId": "put_settings_by_key",
         "parameters": [
           {
             "name": "key",
@@ -4543,8 +4745,9 @@
       "get": {
         "summary": "Export configuration as JSON (no stream keys)",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "get_broadcasts_export",
         "x-permission": "broadcasts.view",
         "description": "Requires the `broadcasts.view` permission.",
         "responses": {
@@ -4570,8 +4773,9 @@
       "post": {
         "summary": "Import configuration exported by another Streamly",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "post_broadcasts_import",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -4605,8 +4809,48 @@
       "get": {
         "summary": "List broadcasts with live status",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "get_broadcasts",
+        "x-example-response": {
+          "data": [
+            {
+              "id": "01a2…",
+              "name": "Match night",
+              "status": "live",
+              "encoding_profile": {
+                "id": "01a1…",
+                "name": "1080p 30fps (4.5 Mbps)"
+              },
+              "current_run": {
+                "id": "01a3…",
+                "status": "live",
+                "attempt": 1,
+                "live_at": "2026-12-10 20:00:04.120"
+              },
+              "sources": [
+                {
+                  "role": "primary",
+                  "source": {
+                    "id": "01a4…",
+                    "name": "beIN Sports 1",
+                    "type": "hls"
+                  }
+                }
+              ],
+              "destinations": [
+                {
+                  "enabled": true,
+                  "destination": {
+                    "id": "01a5…",
+                    "name": "Telegram channel",
+                    "platform": "telegram"
+                  }
+                }
+              ]
+            }
+          ]
+        },
         "x-permission": "broadcasts.view",
         "description": "Requires the `broadcasts.view` permission.",
         "responses": {
@@ -4630,8 +4874,9 @@
       "post": {
         "summary": "Create a broadcast",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "post_broadcasts",
         "parameters": [
           {
             "$ref": "#/components/parameters/Csrf"
@@ -4678,8 +4923,9 @@
       "get": {
         "summary": "Get a broadcast",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "get_broadcasts_by_id",
         "parameters": [
           {
             "name": "id",
@@ -4716,8 +4962,9 @@
       "put": {
         "summary": "Update a broadcast",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "put_broadcasts_by_id",
         "parameters": [
           {
             "name": "id",
@@ -4773,8 +5020,9 @@
       "delete": {
         "summary": "Delete a broadcast (must be stopped)",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "delete_broadcasts_by_id",
         "parameters": [
           {
             "name": "id",
@@ -4822,8 +5070,9 @@
       "get": {
         "summary": "Runs of a broadcast",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "get_broadcasts_by_id_runs",
         "parameters": [
           {
             "name": "id",
@@ -4862,8 +5111,9 @@
       "get": {
         "summary": "Lifecycle events of a broadcast",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "get_broadcasts_by_id_events",
         "parameters": [
           {
             "name": "id",
@@ -4902,8 +5152,9 @@
       "get": {
         "summary": "Recent FFmpeg log lines",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "get_broadcasts_by_id_logs",
         "parameters": [
           {
             "name": "id",
@@ -4942,8 +5193,9 @@
       "get": {
         "summary": "Full FFmpeg log of a run (?run=ID), secrets redacted",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "get_broadcasts_by_id_logs_download",
         "parameters": [
           {
             "name": "id",
@@ -4982,8 +5234,9 @@
       "get": {
         "summary": "Bitrate, FPS and speed series",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "get_broadcasts_by_id_statistics",
         "parameters": [
           {
             "name": "id",
@@ -5022,8 +5275,9 @@
       "post": {
         "summary": "Duplicate a broadcast",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "post_broadcasts_by_id_duplicate",
         "parameters": [
           {
             "name": "id",
@@ -5068,8 +5322,17 @@
       "post": {
         "summary": "Start a broadcast",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "post_broadcasts_by_id_start",
+        "x-example-response": {
+          "data": {
+            "id": "01a3…",
+            "status": "starting",
+            "attempt": 1,
+            "trigger": "api"
+          }
+        },
         "parameters": [
           {
             "name": "id",
@@ -5117,8 +5380,14 @@
       "post": {
         "summary": "Stop a broadcast",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "post_broadcasts_by_id_stop",
+        "x-example-response": {
+          "data": {
+            "stopped": true
+          }
+        },
         "parameters": [
           {
             "name": "id",
@@ -5163,8 +5432,9 @@
       "post": {
         "summary": "Restart a broadcast",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "post_broadcasts_by_id_restart",
         "parameters": [
           {
             "name": "id",
@@ -5212,8 +5482,9 @@
       "post": {
         "summary": "Change quality (encoding profile), primary source or overlay; a running broadcast restarts to apply it",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "post_broadcasts_by_id_adjust",
         "parameters": [
           {
             "name": "id",
@@ -5271,8 +5542,9 @@
       "get": {
         "summary": "Overlay texts that can change while live",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "get_broadcasts_by_id_overlay_text",
         "parameters": [
           {
             "name": "id",
@@ -5309,8 +5581,9 @@
       "put": {
         "summary": "Change an overlay text while live",
         "tags": [
-          "broadcasts"
+          "Broadcasts"
         ],
+        "operationId": "put_broadcasts_by_id_overlay_text",
         "parameters": [
           {
             "name": "id",
@@ -5352,6 +5625,64 @@
       }
     }
   },
+  "tags": [
+    {
+      "name": "Broadcasts",
+      "description": "A broadcast takes a source, encodes it once (with its Studio overlay) and sends it to its destinations. Start, stop, restart, adjust it on air, and read its runs, events, logs and statistics."
+    },
+    {
+      "name": "Sources",
+      "description": "What broadcasts play: HLS/IPTV links, RTMP and SRT inputs, media files and playlists. Probe them, preview them, take a frame."
+    },
+    {
+      "name": "IPTV playlists",
+      "description": "Saved M3U lists of any size, browsed by group and kind, with channels added as sources."
+    },
+    {
+      "name": "Destinations",
+      "description": "Where broadcasts go: Telegram, YouTube, Facebook, Twitch, Kick or any RTMP(S)/SRT server. Stream keys are write-only."
+    },
+    {
+      "name": "Media",
+      "description": "The media library: images, videos, audio and fonts, uploaded in resumable chunks."
+    },
+    {
+      "name": "Studio overlays",
+      "description": "Overlay scenes (text, images, tickers, clocks) drawn on the video, with a real FFmpeg preview."
+    },
+    {
+      "name": "Schedules",
+      "description": "Start broadcasts automatically, once or on a repeating rule, optionally for a set duration."
+    },
+    {
+      "name": "Notifications",
+      "description": "The in-app inbox, your alert channels (Telegram, email, webhook) and the Streamly Telegram bot."
+    },
+    {
+      "name": "Accounts and teams",
+      "description": "Your account's plan and usage, your team, and (owner) every account and plan."
+    },
+    {
+      "name": "API tokens",
+      "description": "Tokens for scripts, bots and AI agents: Authorization: Bearer stly_…"
+    },
+    {
+      "name": "Authentication",
+      "description": "Session sign-in for the web app. API clients use a token instead."
+    },
+    {
+      "name": "Servers",
+      "description": "Streaming servers (this one and remote agents), their load, and recent events."
+    },
+    {
+      "name": "Analytics",
+      "description": "Streaming time, reliability per destination and server load over a period."
+    },
+    {
+      "name": "System",
+      "description": "Version and updates, FFmpeg capabilities, encoding profiles, settings, server address, email, backups."
+    }
+  ],
   "components": {
     "securitySchemes": {
       "session": {

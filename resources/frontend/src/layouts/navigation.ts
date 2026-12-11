@@ -1,5 +1,5 @@
 import {
-  BarChart3, CalendarClock, Clapperboard, FolderOpen, LayoutDashboard, ListVideo, type LucideIcon,
+  BarChart3, BookOpenText, CalendarClock, Clapperboard, FolderOpen, LayoutDashboard, ListVideo, type LucideIcon,
   Radio, Send, Server, Settings, SlidersHorizontal, Users, Waypoints,
 } from 'lucide-react'
 
@@ -40,6 +40,7 @@ export const NAVIGATION: NavGroup[] = [
       { to: '/servers', label: 'Servers', icon: Server, permission: 'servers.view' },
       { to: '/analytics', label: 'Analytics', icon: BarChart3, permission: 'analytics.view' },
       { to: '/accounts', label: 'Accounts', icon: Users, permission: 'users.manage' },
+      { to: '/api-docs', label: 'API and MCP', icon: BookOpenText, permission: 'api_tokens.manage' },
     ],
   },
 ]

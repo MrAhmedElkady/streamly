@@ -15,7 +15,18 @@ func Web() {
 	Api()
 	Agents()
 	Realtime()
+	Mcp()
 	Spa()
+}
+
+// Mcp is the Model Context Protocol endpoint for AI agents, and the public
+// OpenAPI document. MCP authenticates with an API token itself.
+func Mcp() {
+	mcp := v1.NewMcpController()
+	r := routeFacade()
+	r.Middleware(middleware.RequestID(), middleware.RequireDependencies(), frameworkmiddleware.Throttle("api")).Post("/mcp", mcp.Post)
+	r.Middleware(middleware.RequestID()).Get("/mcp", mcp.Get)
+	r.Middleware(middleware.RequestID()).Get("/api/openapi.json", v1.OpenAPI)
 }
 
 // Api registers /api/v1. Every route runs with a session and CSRF protection

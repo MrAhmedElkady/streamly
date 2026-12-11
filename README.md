@@ -347,6 +347,24 @@ can never create tokens or manage accounts. The secret is shown once and
 only a hash is stored; revoking one stops it immediately. The live-update
 WebSocket `/ws` accepts the same header.
 
+### API reference and AI agents (MCP)
+
+The panel has a full API reference at **API and MCP** (`/api-docs`): every
+endpoint grouped by area, the permission it needs, its request fields, a
+ready-to-copy `curl`, example responses, and **Try it** to call it live (with
+your session or a token). The raw description is at `/api/openapi.json`.
+
+Streamly is also a **Model Context Protocol** server at `/mcp`, so AI agents
+(Claude, Cursor and other MCP clients) can run your broadcasts in plain
+words: what's on air, start/stop/restart, logs, add a source, create a
+broadcast, schedules, live overlay text, analytics. Connect it with an API
+token; the agent can do exactly what the token allows:
+
+```bash
+claude mcp add --transport http streamly https://streamly.example.com/mcp \
+  --header "Authorization: Bearer stly_your_token"
+```
+
 ### Accounts and plans
 
 The first owner is account #1 and sees everything. Under **Accounts** the
