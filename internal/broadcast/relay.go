@@ -28,9 +28,16 @@ import (
 // RelayLinger is how long an unused relay stays open (restarts reuse it).
 var RelayLinger = 5 * time.Second
 
-// relayQueueChunks bounds each encoder's queue (64 KiB chunks). An encoder
-// this far behind is cut off; its run exits and restarts.
-const relayQueueChunks = 128
+// RelayBufferBytes bounds what is queued for one encoder. IPTV servers send
+// several seconds at once when a connection opens, while the encoder is
+// still starting, so this is generous (minutes at broadcast bitrates). An
+// encoder further behind never gets cut off: the oldest data is dropped and
+// it skips ahead to near live (the MPEG-TS demuxer resyncs on the next
+// packet; the picture recovers at the next keyframe).
+var RelayBufferBytes int64 = 64 << 20
+
+// tsPacket is the MPEG-TS packet size: chunks always hold whole packets.
+const tsPacket = 188
 
 // RelayIDPrefix marks relay processes (their STREAMLY_RUN_ID).
 const RelayIDPrefix = "relay-"
@@ -49,12 +56,66 @@ type relay struct {
 }
 
 type relaySub struct {
-	id   string // runID/group index
-	run  *run
-	w    *os.File
-	ch   chan []byte
-	once sync.Once
-	done chan struct{}
+	id  string // runID/group index
+	run *run
+	w   *os.File
+
+	mu       sync.Mutex
+	cond     *sync.Cond
+	queue    [][]byte
+	queued   int64
+	closed   bool
+	dropped  int64     // bytes skipped since the last warning
+	warnedAt time.Time // last "behind" warning
+	done     chan struct{}
+}
+
+func newRelaySub(id string, r *run, w *os.File) *relaySub {
+	s := &relaySub{id: id, run: r, w: w, done: make(chan struct{})}
+	s.cond = sync.NewCond(&s.mu)
+	return s
+}
+
+// offer queues a chunk without ever blocking the source. Past the budget
+// the oldest chunks go (the encoder skips ahead); it reports whether a
+// warning about that is due.
+func (s *relaySub) offer(chunk []byte) (warn bool, skipped int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false, 0
+	}
+	s.queue = append(s.queue, chunk)
+	s.queued += int64(len(chunk))
+	for s.queued > RelayBufferBytes && len(s.queue) > 1 {
+		s.queued -= int64(len(s.queue[0]))
+		s.dropped += int64(len(s.queue[0]))
+		s.queue[0] = nil
+		s.queue = s.queue[1:]
+	}
+	s.cond.Signal()
+	if s.dropped > 0 && time.Since(s.warnedAt) > 30*time.Second {
+		skipped, s.dropped, s.warnedAt = s.dropped, 0, time.Now()
+		return true, skipped
+	}
+	return false, 0
+}
+
+// next waits for the next chunk; ok is false once closed and drained.
+func (s *relaySub) next() ([]byte, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for len(s.queue) == 0 && !s.closed {
+		s.cond.Wait()
+	}
+	if len(s.queue) == 0 {
+		return nil, false
+	}
+	c := s.queue[0]
+	s.queue[0] = nil
+	s.queue = s.queue[1:]
+	s.queued -= int64(len(c))
+	return c, true
 }
 
 // relayKey identifies a source: two inputs with the same key are the same
@@ -94,7 +155,7 @@ func (e *Engine) subscribe(in ffmpeg.InputSpec, env []string, r *run, subID stri
 	if err != nil {
 		return nil, err
 	}
-	sub := &relaySub{id: subID, run: r, w: pw, ch: make(chan []byte, relayQueueChunks), done: make(chan struct{})}
+	sub := newRelaySub(subID, r, pw)
 	rl.mu.Lock()
 	if rl.closed { // ended between the lookup and now
 		rl.mu.Unlock()
@@ -139,27 +200,30 @@ func (e *Engine) startRelay(key string, in ffmpeg.InputSpec, env []string) (*rel
 	return rl, nil
 }
 
-// pump reads the relay's MPEG-TS and queues each chunk for every encoder.
+// pump reads the relay's MPEG-TS and queues it for every encoder, in chunks
+// of whole TS packets (so dropping old chunks never splits a packet).
 func (rl *relay) pump(src *os.File) {
 	defer src.Close()
+	var carry []byte
 	for {
 		buf := make([]byte, tsChunk)
-		n, err := io.ReadAtLeast(src, buf, 188)
-		if n > 0 {
-			chunk := buf[:n]
+		n := copy(buf, carry)
+		m, err := io.ReadAtLeast(src, buf[n:], tsPacket)
+		n += m
+		whole := n - n%tsPacket
+		carry = append(carry[:0], buf[whole:n]...)
+		if whole > 0 {
+			chunk := buf[:whole]
 			rl.mu.Lock()
-			var slow []*relaySub
+			subs := make([]*relaySub, 0, len(rl.subs))
 			for _, s := range rl.subs {
-				select {
-				case s.ch <- chunk:
-				default:
-					slow = append(slow, s)
-				}
+				subs = append(subs, s)
 			}
 			rl.mu.Unlock()
-			for _, s := range slow {
-				s.run.onStderr("[source] ", "[error] the encoder fell too far behind the shared source; restarting it")
-				rl.remove(s.id)
+			for _, s := range subs {
+				if warn, skipped := s.offer(chunk); warn {
+					s.run.onStderr("[source] ", fmt.Sprintf("[warning] the encoder is behind the source (is the server overloaded?); skipped %.1f MB to stay live", float64(skipped)/(1<<20)))
+				}
 			}
 		}
 		if err != nil {
@@ -170,7 +234,11 @@ func (rl *relay) pump(src *os.File) {
 
 func (s *relaySub) write(rl *relay) {
 	defer close(s.done)
-	for chunk := range s.ch {
+	for {
+		chunk, ok := s.next()
+		if !ok {
+			break
+		}
 		if _, err := s.w.Write(chunk); err != nil {
 			break // encoder gone
 		}
@@ -179,7 +247,12 @@ func (s *relaySub) write(rl *relay) {
 	rl.remove(s.id)
 }
 
-func (s *relaySub) close() { s.once.Do(func() { close(s.ch) }) }
+func (s *relaySub) close() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	s.cond.Broadcast()
+}
 
 // remove detaches one encoder; the last one out starts the linger timer.
 func (rl *relay) remove(subID string) {

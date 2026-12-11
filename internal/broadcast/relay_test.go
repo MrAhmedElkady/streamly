@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -142,4 +144,81 @@ func TestRelaySourceFailureEndsRuns(t *testing.T) {
 		}
 	}
 	require.Eventually(t, func() bool { return e.RelayCount() == 0 }, 5*time.Second, 100*time.Millisecond)
+}
+
+// burstSource behaves like an IPTV server: on connect it sends a burst of
+// buffered video at once (here a pre-recorded clip), then the live stream.
+func burstSource(t *testing.T) *httptest.Server {
+	t.Helper()
+	if _, err := exec.LookPath("ffmpeg"); err != nil || testing.Short() {
+		t.Skip("needs ffmpeg")
+	}
+	burst := filepath.Join(t.TempDir(), "burst.ts")
+	out, err := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=50",
+		"-f", "lavfi", "-i", "sine=frequency=440", "-t", "12", "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "4M", "-g", "50",
+		"-c:a", "aac", "-f", "mpegts", burst).CombinedOutput()
+	require.NoError(t, err, string(out))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp2t")
+		f, err := os.Open(burst)
+		if err != nil {
+			return
+		}
+		_, _ = io.Copy(flushWriter{w}, f) // seconds of video in one go
+		f.Close()
+		cmd := exec.CommandContext(r.Context(), "ffmpeg", "-hide_banner", "-loglevel", "error", "-re",
+			"-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=50", "-f", "lavfi", "-i", "sine=frequency=440",
+			"-c:v", "libx264", "-preset", "ultrafast", "-g", "50", "-c:a", "aac", "-f", "mpegts", "pipe:1")
+		pipe, err := cmd.StdoutPipe()
+		if err != nil || cmd.Start() != nil {
+			return
+		}
+		_, _ = io.Copy(flushWriter{w}, pipe)
+		_ = cmd.Wait()
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestRelaySurvivesABurstAtStart: an encoder that can't keep up with the
+// opening burst is never cut off; it skips ahead and stays on air.
+func TestRelaySurvivesABurstAtStart(t *testing.T) {
+	src := burstSource(t)
+	old := RelayBufferBytes
+	RelayBufferBytes = 1 << 20 // far less than the burst
+	t.Cleanup(func() { RelayBufferBytes = old })
+
+	rec := newRecorder()
+	e, err := NewEngine(Config{StopGrace: 3 * time.Second}, rec)
+	require.NoError(t, err)
+	_, err = e.Start(liveSpec("run-burst", src.URL+"/live/u/p/1.ts"))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return rec.isLive("run-burst") }, 30*time.Second, 100*time.Millisecond, "goes live")
+
+	time.Sleep(8 * time.Second)
+	select {
+	case rep := <-rec.exits:
+		rec.mu.Lock()
+		for _, l := range rec.logs {
+			t.Log(l.Level, l.Message)
+		}
+		rec.mu.Unlock()
+		t.Fatalf("the run ended: %+v", rep)
+	default:
+	}
+	assert.True(t, e.IsTracked("run-burst"), "still on air")
+	rec.mu.Lock()
+	skipped := false
+	for _, l := range rec.logs {
+		if strings.Contains(l.Message, "skipped") {
+			skipped = true
+		}
+	}
+	rec.mu.Unlock()
+	assert.True(t, skipped, "it skipped ahead (and said so) instead of stopping")
+
+	require.NoError(t, e.Stop("run-burst"))
+	<-rec.exits
+	// The relay reads RelayBufferBytes until it closes: restore it after.
+	require.Eventually(t, func() bool { return e.RelayCount() == 0 }, 15*time.Second, 100*time.Millisecond)
 }
