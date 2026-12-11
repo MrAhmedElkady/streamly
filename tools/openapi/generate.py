@@ -93,6 +93,10 @@ SUMMARIES = {
     "POST /system/backup/check": "Take an uploaded backup ({upload_id} from POST /media-uploads, {passphrase}) and read its summary without changing anything",
     "POST /system/backup/restore": "Replace everything with the checked backup ({passphrase, confirm: \"RESTORE\"}); runs in the background and signs everyone out (202)",
     "GET /system/backup/restore": "Progress of the last restore",
+    "POST /system/migration/key": "Make a migration key so another Streamly server can copy this one (shown once, valid 24 hours)",
+    "POST /system/migration/connect": "Check the old server's address and migration key and say what would move",
+    "POST /system/migration": "Copy everything from the old server, replacing this server's data ({address, key, media, confirm: \"MOVE\"}); runs in the background and signs everyone out (202)",
+    "GET /system/migration": "Progress of the last move, with each IPTV playlist's copy",
     "GET /system/server": "Server address (domain, HTTPS, port, change status) and email settings (owner)",
     "PUT /system/server/address": "Switch to a domain with automatic HTTPS ({domain}) or none ({domain: \"\"}), and/or a port; applied by root like updates, rolled back if the panel doesn't come back (202)",
     "PUT /system/server/mail": "Email server (SMTP) for notifications; an empty password keeps the current one, an empty host turns email off",
@@ -171,6 +175,7 @@ BODIES = {
     "POST /team": "AccountInput", "PUT /team/{id}": "AccountInput",
     "PUT /system/server/address": "AddressInput", "PUT /system/server/mail": "MailInput",
     "POST /system/backup/export": "BackupExport", "POST /system/backup/check": "BackupFile", "POST /system/backup/restore": "BackupFile",
+    "POST /system/migration/connect": "MigrationInput", "POST /system/migration": "MigrationInput",
 }
 
 CONFLICTS = {"POST /broadcasts/{id}/start", "POST /broadcasts/{id}/restart", "DELETE /broadcasts/{id}",
@@ -203,6 +208,11 @@ COMPONENTS = {
             "upload_id": {"type": "string", "description": "check: the finished chunked upload of the .stbk file"},
             "passphrase": {"type": "string", "writeOnly": True},
             "confirm": {"type": "string", "description": "restore: must be RESTORE"}}},
+        "MigrationInput": {"type": "object", "required": ["address", "key"], "properties": {
+            "address": {"type": "string", "description": "The old server: IP:PORT (http) or https://panel.example.com"},
+            "key": {"type": "string", "writeOnly": True, "description": "smig_… from the old server (Settings → Backup). It is never sent over the network: requests are signed with it and answers encrypted with it"},
+            "media": {"type": "boolean", "description": "start: copy media files too (default true)"},
+            "confirm": {"type": "string", "description": "start: must be MOVE"}}},
         "AddressInput": {"type": "object", "properties": {
             "domain": {"type": "string", "description": "e.g. live.example.com (must already resolve here); empty = no domain, http://IP:PORT"},
             "port": {"type": "integer", "minimum": 1024, "maximum": 65535, "description": "Port Streamly listens on; 0 keeps it"}}},

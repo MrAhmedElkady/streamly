@@ -40,6 +40,9 @@ const backupJSON = "streamly-backup.json"
 type BackupOptions struct {
 	Media bool `json:"media"` // include media files (images, videos, fonts)
 	IPTV  bool `json:"iptv"`  // include IPTV playlists as their links
+	// allIPTV: every playlist (uploaded ones too); a migration then copies
+	// their contents from the old server.
+	allIPTV bool
 }
 
 type BackupManifest struct {
@@ -136,7 +139,11 @@ func exportTable(db *sql.DB, table string, opts BackupOptions) ([]row, error) {
 			return nil, nil
 		}
 		// The link only: contents download again on restore.
-		return queryRows(db, `SELECT id, name, origin, url, user_agent, created_by, owner_id, created_at, updated_at FROM iptv_playlists WHERE origin = 'url'`)
+		q := `SELECT id, name, origin, url, user_agent, created_by, owner_id, created_at, updated_at FROM iptv_playlists`
+		if !opts.allIPTV {
+			q += ` WHERE origin = 'url'`
+		}
+		return queryRows(db, q)
 	case "users":
 		return queryRows(db, `SELECT * FROM users`)
 	case "system_settings":

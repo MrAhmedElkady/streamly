@@ -16,6 +16,7 @@ func Web() {
 	Agents()
 	Realtime()
 	Mcp()
+	Migration()
 	Spa()
 }
 
@@ -27,6 +28,16 @@ func Mcp() {
 	r.Middleware(middleware.RequestID(), middleware.RequireDependencies(), frameworkmiddleware.Throttle("api")).Post("/mcp", mcp.Post)
 	r.Middleware(middleware.RequestID()).Get("/mcp", mcp.Get)
 	r.Middleware(middleware.RequestID()).Get("/api/openapi.json", v1.OpenAPI)
+}
+
+// Migration answers another Streamly server copying this one. Requests are
+// signed with a migration key and answers encrypted (no session).
+func Migration() {
+	mig := v1.NewMigrationController()
+	r := routeFacade().Middleware(middleware.RequestID(), middleware.RequireDependencies(), frameworkmiddleware.Throttle("api"))
+	r.Get("/api/migration/v1/hello", mig.Hello)
+	r.Get("/api/migration/v1/backup", mig.Backup)
+	r.Get("/api/migration/v1/playlists/{id}", mig.Playlist)
 }
 
 // Api registers /api/v1. Every route runs with a session and CSRF protection
@@ -51,6 +62,7 @@ func Api() {
 	team := v1.NewTeamController()
 	server := v1.NewServerController()
 	backups := v1.NewBackupController()
+	migration := v1.NewMigrationController()
 
 	router := routeFacade()
 	metrics := v1.NewMetricsController()
@@ -109,6 +121,10 @@ func Api() {
 				r.Middleware(can("system.update")).Post("system/backup/check", backups.Check)
 				r.Middleware(can("system.update")).Post("system/backup/restore", backups.Restore)
 				r.Middleware(can("system.update")).Get("system/backup/restore", backups.Status)
+				r.Middleware(can("system.update")).Post("system/migration/key", migration.CreateKey)
+				r.Middleware(can("system.update")).Post("system/migration/connect", migration.Connect)
+				r.Middleware(can("system.update")).Post("system/migration", migration.Start)
+				r.Middleware(can("system.update")).Get("system/migration", migration.Status)
 				r.Middleware(can("system.update")).Put("system/server/address", server.SetAddress)
 				r.Middleware(can("system.update")).Put("system/server/mail", server.SetMail)
 				r.Middleware(can("system.update")).Post("system/server/mail/test", server.TestMail)

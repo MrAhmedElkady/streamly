@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"database/sql"
@@ -90,6 +91,33 @@ type PlaylistService struct {
 
 	mu   sync.Mutex
 	jobs map[string]context.CancelFunc
+	// openers read a playlist from somewhere other than its origin: a
+	// migration copies each one from the old server (see migration_service).
+	openers map[string]PlaylistOpener
+}
+
+// PlaylistOpener opens a playlist's M3U text.
+type PlaylistOpener func(ctx context.Context) (io.ReadCloser, error)
+
+// SetOpener makes the next downloads of playlist id read from open (until
+// one succeeds); nil removes it.
+func (s *PlaylistService) SetOpener(id string, open PlaylistOpener) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.openers == nil {
+		s.openers = map[string]PlaylistOpener{}
+	}
+	if open == nil {
+		delete(s.openers, id)
+	} else {
+		s.openers[id] = open
+	}
+}
+
+func (s *PlaylistService) opener(id string) PlaylistOpener {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.openers[id]
 }
 
 var (
@@ -221,7 +249,7 @@ func (s *PlaylistService) Refresh(id string) (*models.IPTVPlaylist, error) {
 	if err != nil {
 		return nil, err
 	}
-	if pl.Origin != "url" {
+	if pl.Origin != "url" && s.opener(id) == nil {
 		return nil, &ConflictError{Message: "Only playlists added by URL can be refreshed. Upload the file again instead."}
 	}
 	s.mu.Lock()
@@ -313,8 +341,15 @@ func (s *PlaylistService) build(ctx context.Context, id string) error {
 		base  *url.URL
 		total int64
 	)
-	switch pl.Origin {
-	case "url":
+	open := s.opener(id)
+	switch {
+	case open != nil:
+		rc, err := open(ctx)
+		if err != nil {
+			return err
+		}
+		body = rc
+	case pl.Origin == "url":
 		u, err := s.checkURL(ctx, pl.URL)
 		if err != nil {
 			return errors.New(userMessage(err))
@@ -385,6 +420,9 @@ func (s *PlaylistService) build(ctx context.Context, id string) error {
 		return err
 	}
 	_ = os.Remove(s.file(id) + ".src")
+	if open != nil {
+		s.SetOpener(id, nil)
+	}
 	_, err = facades.Orm().Query().Exec(`UPDATE iptv_playlists SET status = 'ready', error = NULL, bytes = ?, channel_count = ?, group_count = ?,
 		refreshed_at = now(), updated_at = now() WHERE id = ?`, counter.n.Load(), n, groups, id)
 	s.publish(id)
@@ -896,4 +934,55 @@ func (s *PlaylistService) ChannelPreview(id string, index int64) PreviewInput {
 		}
 		return in, ch.Name, nil
 	}
+}
+
+// WriteM3U writes a ready playlist back out as M3U text (the stored file is
+// encrypted with this server's key, so a migration sends this instead).
+func (s *PlaylistService) WriteM3U(ctx context.Context, id string, w io.Writer) (int64, error) {
+	db, err := s.ready(id)
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, `SELECT name, url, grp, logo, tvg_id, ua, referer FROM channels ORDER BY idx`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	bw := bufio.NewWriterSize(w, 256<<10)
+	attr := func(v string) string { return strings.NewReplacer(`"`, "'", "\r", " ", "\n", " ").Replace(v) }
+	line := func(v string) string { return strings.NewReplacer("\r", " ", "\n", " ").Replace(v) }
+	_, _ = bw.WriteString("#EXTM3U\n")
+	var n int64
+	for rows.Next() {
+		var name, u, grp, logo, tvg, ua, ref string
+		if err := rows.Scan(&name, &u, &grp, &logo, &tvg, &ua, &ref); err != nil {
+			return n, err
+		}
+		bw.WriteString("#EXTINF:-1")
+		if tvg != "" {
+			bw.WriteString(` tvg-id="` + attr(tvg) + `"`)
+		}
+		if logo != "" {
+			bw.WriteString(` tvg-logo="` + attr(logo) + `"`)
+		}
+		if grp != "" {
+			bw.WriteString(` group-title="` + attr(grp) + `"`)
+		}
+		bw.WriteString("," + line(name) + "\n")
+		if ua != "" {
+			bw.WriteString("#EXTVLCOPT:http-user-agent=" + line(ua) + "\n")
+		}
+		if ref != "" {
+			bw.WriteString("#EXTVLCOPT:http-referrer=" + line(ref) + "\n")
+		}
+		if _, err := bw.WriteString(line(u) + "\n"); err != nil {
+			return n, err
+		}
+		n++
+	}
+	if err := rows.Err(); err != nil {
+		return n, err
+	}
+	return n, bw.Flush()
 }

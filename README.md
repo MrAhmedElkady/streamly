@@ -483,6 +483,32 @@ run the same `docker run` again. The volume keeps the data, and migrations run o
 
 ## Back up
 
+### Move to another server (server to server)
+
+The easiest way to move: the new server copies the old one by itself.
+
+1. On the **old** server: **Settings → Backup → Let another server copy this
+   one → Make a migration key**. Copy the key (`smig_…`, shown once, valid 24
+   hours; revoke it any time under API tokens).
+2. On the **new** server (installed, same Streamly version or newer):
+   **Settings → Backup → Move from another server**. Enter the old server's
+   address (`203.0.113.10:3000`, or `https://panel.example.com`) and the
+   key, **Connect**, check what it has, type `MOVE`.
+
+It copies everything a full backup has, with the media files, and **every
+IPTV playlist in full** — uploaded ones too, however big — straight from the
+old server (not from the provider). Then you sign in with an account from
+the old server; the playlists keep copying in the background with their
+progress in the same card. This server's previous data is kept as a copy in
+`/var/lib/streamly/backups`.
+
+The key never crosses the network: every request is signed with it
+(HMAC-SHA256 over the method, path, time and a one-time nonce) and every
+answer is encrypted with a key derived from it and that nonce (scrypt +
+AES-256-GCM), so the copy is private and tamper-proof both ways, even over
+plain HTTP. The two servers' clocks must agree within 5 minutes. Stop
+broadcasts on the new server first; remote streaming servers aren't moved.
+
 ### Full backup from the panel (move to another server)
 
 **Settings → Backup** (owner) downloads one encrypted `.stbk` file with

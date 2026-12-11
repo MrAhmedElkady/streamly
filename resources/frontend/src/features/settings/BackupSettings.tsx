@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { uploadChunks } from '@/features/media/upload'
 import { api, ApiError, csrfForForm } from '@/lib/api'
+import { MigrationKeyCard, MigrationMoveCard } from './MigrationSettings'
 
 interface Manifest {
   created_at: string
@@ -22,6 +23,8 @@ const msg = (e: Error) => (e instanceof ApiError ? (Object.values(e.fields)[0]?.
 export function BackupSettings() {
   return (
     <div className="max-w-4xl space-y-4">
+      <MigrationMoveCard />
+      <MigrationKeyCard />
       <ExportCard />
       <RestoreCard />
     </div>

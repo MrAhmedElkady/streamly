@@ -1433,6 +1433,166 @@
         }
       }
     },
+    "/system/migration/key": {
+      "post": {
+        "summary": "Make a migration key so another Streamly server can copy this one (shown once, valid 24 hours)",
+        "tags": [
+          "System"
+        ],
+        "operationId": "post_system_migration_key",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "x-permission": "system.update",
+        "description": "Requires the `system.update` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
+    "/system/migration/connect": {
+      "post": {
+        "summary": "Check the old server's address and migration key and say what would move",
+        "tags": [
+          "System"
+        ],
+        "operationId": "post_system_migration_connect",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MigrationInput"
+              }
+            }
+          }
+        },
+        "x-permission": "system.update",
+        "description": "Requires the `system.update` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
+    "/system/migration": {
+      "post": {
+        "summary": "Copy everything from the old server, replacing this server's data ({address, key, media, confirm: \"MOVE\"}); runs in the background and signs everyone out (202)",
+        "tags": [
+          "System"
+        ],
+        "operationId": "post_system_migration",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MigrationInput"
+              }
+            }
+          }
+        },
+        "x-permission": "system.update",
+        "description": "Requires the `system.update` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      },
+      "get": {
+        "summary": "Progress of the last move, with each IPTV playlist's copy",
+        "tags": [
+          "System"
+        ],
+        "operationId": "get_system_migration",
+        "x-permission": "system.update",
+        "description": "Requires the `system.update` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
+      }
+    },
     "/system/server/address": {
       "put": {
         "summary": "Switch to a domain with automatic HTTPS ({domain}) or none ({domain: \"\"}), and/or a port; applied by root like updates, rolled back if the panel doesn't come back (202)",
@@ -5810,6 +5970,32 @@
           "confirm": {
             "type": "string",
             "description": "restore: must be RESTORE"
+          }
+        }
+      },
+      "MigrationInput": {
+        "type": "object",
+        "required": [
+          "address",
+          "key"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The old server: IP:PORT (http) or https://panel.example.com"
+          },
+          "key": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "smig_… from the old server (Settings → Backup). It is never sent over the network: requests are signed with it and answers encrypted with it"
+          },
+          "media": {
+            "type": "boolean",
+            "description": "start: copy media files too (default true)"
+          },
+          "confirm": {
+            "type": "string",
+            "description": "start: must be MOVE"
           }
         }
       },
