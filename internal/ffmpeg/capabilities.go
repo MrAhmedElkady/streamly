@@ -5,8 +5,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,6 +29,9 @@ type Capabilities struct {
 	Filters        map[string]bool `json:"filters"`        // filters we depend on
 	Muxers         map[string]bool `json:"muxers"`         // muxers we depend on
 	HardwareTried  map[string]bool `json:"hardware_tried"` // hw encoder -> trial result
+	Hwaccels       []string        `json:"hwaccels"`       // -hwaccels FFmpeg was built with
+	HWDecoders     []string        `json:"hw_decoders"`    // hwaccels that decoded a trial clip here
+	GPUs           []GPUInfo       `json:"gpus,omitempty"` // cards this machine has
 	DetectedAt     time.Time       `json:"detected_at"`
 }
 
@@ -126,6 +132,15 @@ func Detect(ctx context.Context, r Runner, ffmpegPath, ffprobePath string) (*Cap
 			}
 		}
 	}
+	if out, err = run(ffmpegPath, "-hide_banner", "-hwaccels"); err == nil {
+		for _, l := range strings.Split(string(out), "\n") {
+			if l = strings.TrimSpace(l); l != "" && !strings.Contains(l, ":") {
+				caps.Hwaccels = append(caps.Hwaccels, l)
+			}
+		}
+	}
+	caps.GPUs = DetectGPUs(ctx)
+	caps.HWDecoders = trialDecoders(ctx, r, ffmpegPath, caps.Hwaccels)
 	if out, err = run(ffmpegPath, "-hide_banner", "-protocols"); err == nil {
 		for _, p := range strings.Fields(string(out)) {
 			caps.Protocols[p] = true
@@ -160,6 +175,50 @@ func trialEncode(ctx context.Context, r Runner, ffmpegPath, encoder string) bool
 	args = append(args, "-frames:v", "2", "-c:v", encoder, "-f", "null", "-")
 	_, _, err := r.Run(cctx, nil, ffmpegPath, args...)
 	return err == nil
+}
+
+// trialDecoders decodes a short H.264 clip with each GPU decoder FFmpeg has,
+// keeping the ones that work on this machine.
+func trialDecoders(ctx context.Context, r Runner, ffmpegPath string, built []string) []string {
+	var want []string
+	for _, h := range []string{"cuda", "qsv", "vaapi"} {
+		if slices.Contains(built, h) {
+			want = append(want, h)
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	dir, err := os.MkdirTemp("", "streamly-hwdec-")
+	if err != nil {
+		return nil
+	}
+	defer os.RemoveAll(dir)
+	clip := filepath.Join(dir, "clip.mp4")
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	_, _, err = r.Run(cctx, nil, ffmpegPath, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25",
+		"-t", "0.4", "-c:v", "libx264", "-pix_fmt", "yuv420p", clip)
+	cancel()
+	if err != nil {
+		return nil
+	}
+	var ok []string
+	for _, h := range want {
+		args := []string{"-hide_banner", "-loglevel", "error", "-hwaccel", h}
+		if h == "vaapi" {
+			args = append(args, "-hwaccel_device", DefaultVAAPIDevice)
+		}
+		// -hwaccel_flags +... isn't enough: FFmpeg silently falls back to the
+		// CPU, so require the decoder to report the hardware frames.
+		args = append(args, "-hwaccel_output_format", h, "-i", clip, "-f", "null", "-")
+		cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		_, _, err := r.Run(cctx, nil, ffmpegPath, args...)
+		cancel()
+		if err == nil {
+			ok = append(ok, h)
+		}
+	}
+	return ok
 }
 
 // parseCodecList reads `ffmpeg -encoders` lines like " V....D libx264  desc".

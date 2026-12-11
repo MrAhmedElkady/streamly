@@ -818,13 +818,31 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 		}
 		s.rememberOverlay(runID, b.ID, srv, dir, *b.OverlayTemplateID, compiled, target)
 	}
+	// GPU: encode (and decode) on the server's graphics card when allowed.
+	var hw hwPlan
+	if gpuAllowed(b.ID) {
+		srv := ""
+		if b.ServerID != nil {
+			srv = *b.ServerID
+		}
+		hw = planHardware(capsFor(srv, s.p.Capabilities()))
+	}
+	rememberGPURun(runID, hw.used())
 	for _, pid := range order {
 		prof, ok := byID[pid]
 		if !ok {
 			return broadcast.RunSpec{}, fmt.Errorf("encoding profile %s no longer exists", pid)
 		}
 		targets := groups[pid]
-		g := broadcast.GroupSpec{Key: prof.Name, Pipeline: ffmpeg.PipelineSpec{Input: input, Profile: prof.Spec()}}
+		in := input
+		if hw.decoder != "" && in.Type != ffmpeg.InputConcat {
+			in.HWAccel, in.HWDevice = hw.decoder, hw.device
+		}
+		g := broadcast.GroupSpec{Key: prof.Name, Pipeline: ffmpeg.PipelineSpec{Input: in, Profile: ffmpeg.Accelerate(prof.Spec(), hw.encoder),
+			GPUIndex: hw.gpu, VAAPIDevice: hw.device}}
+		if hw.encoder != "" && g.Pipeline.Profile.Video.Encoder != prof.Video.Encoder {
+			g.Key = prof.Name + " (GPU " + hw.encoder + ")"
+		}
 		if compiled != nil {
 			g.Pipeline.FilterComplex, g.Pipeline.ExtraInputs = compiled.Graph, compiled.Inputs
 		}
@@ -1502,6 +1520,10 @@ func (s *BroadcastService) RunExited(r broadcast.ExitReport) {
 			if r.Signal != "" {
 				msg = "FFmpeg was terminated (" + r.Signal + ")"
 			}
+		}
+		if gpuFailure(r.RunID, r.BroadcastID, msg) {
+			msg += " (the GPU failed: the next attempts run on the CPU)"
+			s.p.Logger.Warn("gpu failed; falling back to the cpu", "broadcast_id", r.BroadcastID, "error", r.LastError)
 		}
 		s.finishRun(r.RunID, r.BroadcastID, broadcast.Failed, "error", msg, r.WentLive, r.Uptime, run.Attempt)
 	}

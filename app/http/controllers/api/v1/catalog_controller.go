@@ -39,7 +39,7 @@ func (c *CatalogController) Capabilities(ctx http.Context) http.Response {
 	return api.Data(ctx, http.StatusOK, http.Json{
 		"version": caps.Version, "ffprobe_version": caps.FFprobeVersion, "encoders": caps.Encoders,
 		"hardware_tried": caps.HardwareTried, "rtmps": caps.SupportsRTMPS(), "filters": caps.Filters, "muxers": caps.Muxers,
-		"detected_at": caps.DetectedAt,
+		"detected_at": caps.DetectedAt, "hwaccels": caps.Hwaccels, "hw_decoders": caps.HWDecoders, "gpus": caps.GPUs,
 		"active_runs": len(p.Engine().Active()), "max_runs": p.MaxRuns,
 	})
 }

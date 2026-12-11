@@ -13,6 +13,8 @@ export interface HostMetrics {
   net_tx_bps: number
   load_1: number
   at: string
+  /** NVIDIA cards, from nvidia-smi. */
+  gpus?: { index: number; name: string; util_percent: number; encoder_percent: number; decoder_percent: number; memory_used_mb: number; memory_total_mb: number; temperature_c: number }[]
 }
 
 export interface Server {

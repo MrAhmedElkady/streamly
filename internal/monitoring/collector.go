@@ -4,7 +4,9 @@ package monitoring
 
 import (
 	"bufio"
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,6 +26,19 @@ type Metrics struct {
 	DiskUsed      int64     `json:"disk_used_bytes"`
 	NetRxBps      int64     `json:"net_rx_bps"` // bits per second, all non-loopback interfaces
 	NetTxBps      int64     `json:"net_tx_bps"`
+	GPUs          []GPU     `json:"gpus,omitempty"` // NVIDIA cards (nvidia-smi)
+}
+
+// GPU is one NVIDIA card's load. Encoder/decoder are the NVENC/NVDEC units.
+type GPU struct {
+	Index      int     `json:"index"`
+	Name       string  `json:"name"`
+	Util       float64 `json:"util_percent"`
+	EncUtil    float64 `json:"encoder_percent"`
+	DecUtil    float64 `json:"decoder_percent"`
+	MemUsedMB  int64   `json:"memory_used_mb"`
+	MemTotalMB int64   `json:"memory_total_mb"`
+	TempC      float64 `json:"temperature_c"`
 }
 
 func (m Metrics) RAMPercent() float64 {
@@ -49,6 +64,9 @@ type Collector struct {
 	prevCPU  [2]uint64 // busy, total
 	prevNet  [2]uint64 // rx, tx bytes
 	prevTime time.Time
+
+	nvidiaSMI     string
+	nvidiaChecked bool
 }
 
 func NewCollector(diskPath string) *Collector { return &Collector{Proc: "/proc", DiskPath: diskPath} }
@@ -81,6 +99,8 @@ func (c *Collector) Sample() Metrics {
 	}
 	c.prevNet = [2]uint64{rx, tx}
 	c.prevTime = now
+
+	m.GPUs = c.readGPUs()
 
 	if c.DiskPath != "" {
 		var st syscall.Statfs_t
@@ -191,4 +211,45 @@ func (c *Collector) readNet() (rx, tx uint64) {
 		tx += t
 	}
 	return
+}
+
+// readGPUs asks nvidia-smi for each card's load (no-op without NVIDIA).
+// The binary is looked up once.
+func (c *Collector) readGPUs() []GPU {
+	if c.nvidiaSMI == "" {
+		if c.nvidiaChecked {
+			return nil
+		}
+		c.nvidiaChecked = true
+		bin, err := exec.LookPath("nvidia-smi")
+		if err != nil {
+			return nil
+		}
+		c.nvidiaSMI = bin
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, c.nvidiaSMI, "--query-gpu=index,name,utilization.gpu,utilization.encoder,utilization.decoder,memory.used,memory.total,temperature.gpu",
+		"--format=csv,noheader,nounits").Output()
+	if err != nil {
+		return nil
+	}
+	return parseNvidiaSMI(string(out))
+}
+
+func parseNvidiaSMI(out string) []GPU {
+	var gpus []GPU
+	num := func(s string) float64 {
+		f, _ := strconv.ParseFloat(strings.TrimSpace(s), 64)
+		return f
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.Split(line, ",")
+		if len(f) < 8 {
+			continue
+		}
+		gpus = append(gpus, GPU{Index: int(num(f[0])), Name: strings.TrimSpace(f[1]), Util: num(f[2]), EncUtil: num(f[3]), DecUtil: num(f[4]),
+			MemUsedMB: int64(num(f[5])), MemTotalMB: int64(num(f[6])), TempC: num(f[7])})
+	}
+	return gpus
 }

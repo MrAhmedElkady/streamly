@@ -32,6 +32,7 @@ var settingDefaults = map[string]func() any{
 	"general":            func() any { return GeneralSettings{InstanceName: "Streamly", Timezone: "UTC"} },
 	"broadcast_defaults": func() any { return BroadcastDefaults{OutputStrategy: "auto", Recovery: models.DefaultRecoveryPolicy()} },
 	"branding":           func() any { return BrandingSettings{Accent: "signal"} },
+	"hardware":           func() any { return defaultHardware() },
 }
 
 // Settings returns every category, stored values over defaults.
@@ -99,6 +100,17 @@ func SaveSetting(key string, raw json.RawMessage, userID string) (any, error) {
 		r := t.Recovery
 		if r.MaxAttempts < 0 || r.MaxAttempts > 1000 || r.InitialBackoffSecs < 1 || r.MaxBackoffSecs < r.InitialBackoffSecs || r.MaxBackoffSecs > 3600 {
 			return nil, fieldError("recovery", "Recovery settings are out of range.")
+		}
+		v = t
+	case HardwareSettings:
+		if err := dec.Decode(&t); err != nil {
+			return nil, fieldError("value", "Settings are malformed.")
+		}
+		if t.VAAPIDevice == "" {
+			t.VAAPIDevice = defaultHardware().VAAPIDevice
+		}
+		if err := validateHardware(t); err != nil {
+			return nil, err
 		}
 		v = t
 	case BrandingSettings:

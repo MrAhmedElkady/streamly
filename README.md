@@ -396,6 +396,28 @@ Telegram) and API tokens, so everyone who turns alerts on gets them.
 Account #1's team uses the staff roles (admin, operator, viewer). Disabling
 or deleting an account signs its whole team out.
 
+### GPU encoding (NVIDIA, Intel, AMD)
+
+Streamly uses the server's graphics card when it has one. **Settings →
+Hardware** shows the cards it found and which GPU encoders and decoders
+actually work on this machine (each is tried with a short encode; being
+compiled into FFmpeg isn't enough). With **Encode on: Automatic** (the
+default), every profile made for the CPU (x264/x265) encodes on the best
+working GPU instead (NVIDIA NVENC, Intel Quick Sync, VAAPI or AMD AMF) at
+the same size, frame rate and bitrate, so one server carries many more
+broadcasts. The source can be decoded on the GPU too (CUDA, Quick Sync,
+VAAPI); overlays keep working. If a broadcast fails because of the GPU (a
+driver error, NVIDIA's session limit on GeForce cards), its next attempts
+run on the CPU for 30 minutes. The Servers page shows the GPU, NVENC and
+NVDEC load of NVIDIA cards.
+
+- **NVIDIA:** install the NVIDIA driver (`nvidia-smi` must work); Ubuntu's
+  and Debian's FFmpeg include NVENC.
+- **Intel / AMD:** the VA-API driver (`intel-media-va-driver` or
+  `mesa-va-drivers`); `install.sh` adds the `streamly` user to the `video`
+  and `render` groups.
+- **Docker:** see the GPU lines in `docker-compose.yml`.
+
 ### Telegram and other RTMP destinations
 
 `End of file` from an RTMP server means it closed the connection. For

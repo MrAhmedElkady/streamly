@@ -6,6 +6,10 @@
 # HTTPS on your domain (Caddy, automatic certificates):
 #   STREAMLY_DOMAIN=streamly.example.com docker compose --profile https up -d
 #
+# NVIDIA GPU encoding (NVENC): install the NVIDIA Container Toolkit, then
+# uncomment the "deploy" block below. Intel/AMD (VAAPI, Quick Sync): uncomment
+# "devices". Check Settings → Hardware afterwards.
+#
 # Development only needs `go run .` (see the README); this file is for running it.
 name: streamly
 
@@ -24,6 +28,15 @@ services:
     volumes:
       - streamly:/app/storage
     stop_grace_period: 45s   # lets running broadcasts stop cleanly
+    # deploy:                 # NVIDIA GPU
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu, video, compute, utility]
+    # devices:                # Intel / AMD GPU
+    #   - /dev/dri:/dev/dri
 
   caddy:
     profiles: [https]

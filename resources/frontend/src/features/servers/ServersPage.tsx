@@ -85,6 +85,14 @@ function ServerCard({ server: s }: { server: Server }) {
           <p className="tabular text-sm">↓ {formatBitrate((m?.net_rx_bps ?? 0) / 1000)}</p>
         </div>
       </div>
+      {m?.gpus?.map((g) => (
+        <div key={g.index} className="grid gap-6 border-t border-border px-5 py-4 md:grid-cols-4">
+          <Meter label={`GPU ${g.index}: ${g.name}`} value={g.util_percent} detail={`${g.temperature_c.toFixed(0)} °C`} />
+          <Meter label="Video encoder (NVENC)" value={g.encoder_percent} detail="" />
+          <Meter label="Video decoder (NVDEC)" value={g.decoder_percent} detail="" />
+          <Meter label="GPU memory" value={g.memory_total_mb ? (g.memory_used_mb / g.memory_total_mb) * 100 : NaN} detail={`${g.memory_used_mb} of ${g.memory_total_mb} MB`} />
+        </div>
+      ))}
       <div className="border-t border-border px-5 py-4">
         <div className="mb-2 flex items-center justify-between">
           <p className="text-xs text-muted-foreground">History</p>

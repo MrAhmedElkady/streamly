@@ -3,6 +3,7 @@ package ffmpeg
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -42,6 +43,10 @@ type InputSpec struct {
 	ForceRealtime bool   // -re; default on for files
 	UserAgent     string // HTTP inputs: User-Agent header
 	Referer       string // HTTP inputs: Referer header
+	// HWAccel decodes on the GPU ("cuda", "qsv", "vaapi"); frames come back to
+	// system memory, so overlays and scaling work unchanged. Empty = CPU.
+	HWAccel  string `json:"hwaccel,omitempty"`
+	HWDevice string `json:"hwdevice,omitempty"` // vaapi: /dev/dri/renderD128
 	// Playlist: an http(s) input that is an HLS playlist, not a plain stream
 	// (MPEG-TS, FLV…). HLS-only options are passed only then; FFmpeg refuses
 	// to open a plain stream given them ("Option live_start_index not found").
@@ -85,6 +90,10 @@ type PipelineSpec struct {
 	ExtraInputs []ExtraInput
 	// ProgressFD is the file descriptor for -progress (3 when ExtraFiles[0]).
 	ProgressFD int
+	// VAAPIDevice is the render node for *_vaapi encoders (default
+	// /dev/dri/renderD128); GPUIndex picks the NVIDIA GPU for *_nvenc.
+	VAAPIDevice string `json:"vaapi_device,omitempty"`
+	GPUIndex    int    `json:"gpu_index,omitempty"`
 	// Snapshot, when set, is a JPEG the run rewrites once a second with a
 	// small frame of the source (before overlays): the Studio shows it when
 	// the source can't be opened a second time (IPTV accounts allow one
@@ -136,6 +145,17 @@ func BuildArgs(spec PipelineSpec) ([]string, error) {
 		args = append(args, "-progress", "pipe:"+strconv.Itoa(spec.ProgressFD), "-stats_period", "1")
 	}
 
+	vaapi := strings.HasSuffix(spec.Profile.Video.Encoder, "_vaapi")
+	if vaapi {
+		dev := spec.VAAPIDevice
+		if dev == "" {
+			dev = DefaultVAAPIDevice
+		}
+		if !validDevice(dev) {
+			return nil, fmt.Errorf("%w: invalid VAAPI device", ErrInvalidSpec)
+		}
+		args = append(args, "-vaapi_device", dev)
+	}
 	in, err := inputArgs(spec.Input)
 	if err != nil {
 		return nil, err
@@ -184,7 +204,11 @@ func BuildArgs(spec PipelineSpec) ([]string, error) {
 		if strings.Contains(graph, "%EXTRA") {
 			return nil, fmt.Errorf("%w: filter graph references a missing input", ErrInvalidSpec)
 		}
-		if sf := scaleFilter(v); sf != "" {
+		sf := scaleFilter(v)
+		if vaapi {
+			sf = joinFilters(sf, vaapiUpload)
+		}
+		if sf != "" {
 			graph += ";[vout]" + sf + "[vfinal]"
 			args = append(args, "-filter_complex", graph, "-map", "[vfinal]")
 		} else {
@@ -192,7 +216,11 @@ func BuildArgs(spec PipelineSpec) ([]string, error) {
 		}
 	} else {
 		args = append(args, "-map", "0:v:0?")
-		if sf := scaleFilter(v); sf != "" && v.Encoder != "copy" {
+		sf := scaleFilter(v)
+		if vaapi {
+			sf = joinFilters(sf, vaapiUpload)
+		}
+		if sf != "" && v.Encoder != "copy" {
 			args = append(args, "-vf", sf)
 		}
 	}
@@ -205,6 +233,9 @@ func BuildArgs(spec PipelineSpec) ([]string, error) {
 	}
 
 	args = append(args, videoCodecArgs(v)...)
+	if strings.HasSuffix(v.Encoder, "_nvenc") && spec.GPUIndex > 0 {
+		args = append(args, "-gpu", strconv.Itoa(spec.GPUIndex))
+	}
 	args = append(args, audioCodecArgs(spec.Profile.Audio)...)
 	if silentAudioIndex >= 0 {
 		args = append(args, "-shortest")
@@ -304,6 +335,11 @@ func inputArgs(in InputSpec) ([]string, error) {
 		in.ForceRealtime = true
 	case InputRelay:
 		// Live packets arrive at real time already; no -re.
+		hw, err := hwaccelArgs(in)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, hw...)
 		args = append(args, "-protocol_whitelist", "pipe", "-thread_queue_size", "1024", "-f", "mpegts", "-i", "pipe:0")
 		return args, nil
 	default:
@@ -312,8 +348,51 @@ func inputArgs(in InputSpec) ([]string, error) {
 	if in.ForceRealtime {
 		args = append(args, "-re")
 	}
+	hw, err := hwaccelArgs(in)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, hw...)
 	args = append(args, "-i", in.URL)
 	return args, nil
+}
+
+// DefaultVAAPIDevice is the first render node (Intel and AMD GPUs).
+const DefaultVAAPIDevice = "/dev/dri/renderD128"
+
+const vaapiUpload = "format=nv12,hwupload"
+
+func validDevice(dev string) bool {
+	return strings.HasPrefix(dev, "/dev/dri/renderD") && !strings.ContainsAny(dev, " ,:;'\"\x00") && len(dev) < 40
+}
+
+func joinFilters(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + "," + b
+}
+
+// hwaccelArgs decodes the input on the GPU. Without -hwaccel_output_format
+// the frames are copied back to memory, so any filter graph still works;
+// FFmpeg falls back to the CPU for codecs the GPU can't decode.
+func hwaccelArgs(in InputSpec) ([]string, error) {
+	switch in.HWAccel {
+	case "":
+		return nil, nil
+	case "cuda", "qsv":
+		return []string{"-hwaccel", in.HWAccel}, nil
+	case "vaapi":
+		dev := in.HWDevice
+		if dev == "" {
+			dev = DefaultVAAPIDevice
+		}
+		if !validDevice(dev) {
+			return nil, fmt.Errorf("%w: invalid VAAPI device", ErrInvalidSpec)
+		}
+		return []string{"-hwaccel", "vaapi", "-hwaccel_device", dev}, nil
+	}
+	return nil, fmt.Errorf("%w: unknown hwaccel %q", ErrInvalidSpec, in.HWAccel)
 }
 
 // BuildRelayArgs opens a network source once and remuxes its first video and
@@ -358,8 +437,29 @@ func videoCodecArgs(v VideoProfile) []string {
 		return []string{"-c:v", "copy"}
 	}
 	args := []string{"-c:v", v.Encoder}
-	if v.Preset != "" {
-		args = append(args, "-preset", v.Preset)
+	nvenc := strings.HasSuffix(v.Encoder, "_nvenc")
+	switch {
+	case nvenc:
+		// NVENC takes p1 (fastest) to p7; x264 names are translated.
+		if p := nvencPreset(v.Preset); p != "" {
+			args = append(args, "-preset", p)
+		}
+		if v.Tune == "zerolatency" {
+			args = append(args, "-tune", "ll")
+		}
+		if v.BitrateKbps > 0 && (v.MaxrateKbps == 0 || v.MaxrateKbps == v.BitrateKbps) {
+			args = append(args, "-rc", "cbr")
+		}
+	case strings.HasSuffix(v.Encoder, "_qsv"):
+		if slices.Contains(x26xPresets, v.Preset) {
+			args = append(args, "-preset", v.Preset)
+		}
+	case strings.HasSuffix(v.Encoder, "_vaapi"), strings.HasSuffix(v.Encoder, "_amf"):
+		// Their presets differ; the bitrate settings below are what counts.
+	default:
+		if v.Preset != "" {
+			args = append(args, "-preset", v.Preset)
+		}
 	}
 	if v.Profile != "" && strings.HasPrefix(v.Encoder, "libx264") || v.Profile != "" && strings.HasPrefix(v.Encoder, "h264_") {
 		args = append(args, "-profile:v", v.Profile)
@@ -387,12 +487,43 @@ func videoCodecArgs(v VideoProfile) []string {
 			args = append(args, "-sc_threshold", "0")
 		}
 	}
+	if strings.HasSuffix(v.Encoder, "_vaapi") {
+		return args // frames are already on the GPU (hwupload)
+	}
 	pix := v.PixFmt
 	if pix == "" {
 		pix = "yuv420p"
 	}
+	if strings.HasSuffix(v.Encoder, "_qsv") && pix == "yuv420p" {
+		pix = "nv12"
+	}
 	args = append(args, "-pix_fmt", pix)
 	return args
+}
+
+func nvencPreset(p string) string {
+	switch p {
+	case "":
+		return ""
+	case "ultrafast", "superfast":
+		return "p1"
+	case "veryfast":
+		return "p2"
+	case "faster":
+		return "p3"
+	case "fast":
+		return "p4"
+	case "medium":
+		return "p5"
+	case "slow":
+		return "p6"
+	case "slower", "veryslow":
+		return "p7"
+	}
+	if slices.Contains(nvencPresets, p) {
+		return p
+	}
+	return ""
 }
 
 func audioCodecArgs(a AudioProfile) []string {

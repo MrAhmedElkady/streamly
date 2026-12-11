@@ -329,6 +329,26 @@ check_ffmpeg() {
 			esac
 		fi
 	done
+	check_gpu
+}
+
+# check_gpu reports the graphics card Streamly can use. Streamly checks each
+# GPU encoder itself at start (Settings → Hardware); this only helps people
+# see what's missing.
+check_gpu() {
+	if command -v nvidia-smi >/dev/null 2>&1; then
+		local gpu; gpu=$(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null | head -1)
+		if [ -n "$gpu" ]; then
+			ok "NVIDIA GPU: $gpu"
+			if grep -q h264_nvenc <<<"$(ffmpeg -hide_banner -encoders 2>/dev/null)"; then ok "FFmpeg can use NVENC (GPU encoding)"
+			else warn "This FFmpeg has no NVENC: broadcasts encode on the CPU. Use an FFmpeg built with --enable-nvenc."; fi
+		fi
+	elif grep -qi 'nvidia' <<<"$(lspci 2>/dev/null)"; then
+		warn "An NVIDIA GPU is installed but its driver isn't (no nvidia-smi). Install the NVIDIA driver to encode on the GPU."
+	fi
+	if compgen -G "/dev/dri/renderD*" >/dev/null; then
+		ok "GPU render node found ($(ls /dev/dri/renderD* | head -1)): VAAPI/Quick Sync can be used if its driver supports encoding"
+	fi
 }
 
 # ------------------------------------------------------------------------------
@@ -470,6 +490,14 @@ create_user_and_dirs() {
 	install -d -m 0755 "$INSTALL_DIR"
 	install -d -m 0750 -o root -g "$SERVICE_USER" "$CONFIG_DIR"
 	install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA_DIR" "$DATA_DIR/storage" "$DATA_DIR/backups"
+	# GPU encoding: VAAPI and Quick Sync open /dev/dri/renderD*, which belongs
+	# to the video/render groups. NVIDIA's device files are open to everyone.
+	local g
+	for g in video render; do
+		if getent group "$g" >/dev/null && ! grep -qw "$g" <<<"$(id -nG "$SERVICE_USER")"; then
+			usermod -aG "$g" "$SERVICE_USER" >>"$LOG_FILE" 2>&1 && ok "Added $SERVICE_USER to the $g group (GPU access)"
+		fi
+	done
 }
 
 write_env() {

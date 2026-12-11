@@ -51,3 +51,12 @@ func TestCollectorRealHost(t *testing.T) {
 	assert.GreaterOrEqual(t, m.CPUPercent, 0.0)
 	assert.LessOrEqual(t, m.CPUPercent, 100.0)
 }
+
+func TestParseNvidiaSMI(t *testing.T) {
+	gpus := parseNvidiaSMI("0, NVIDIA GeForce RTX 3060, 37, 52, 18, 1820, 12288, 61\n1, Tesla T4, [N/A], 0, 0, 5, 15360, 40\n")
+	require.Len(t, gpus, 2)
+	assert.Equal(t, "NVIDIA GeForce RTX 3060", gpus[0].Name)
+	assert.InDelta(t, 52, gpus[0].EncUtil, 0.01)
+	assert.EqualValues(t, 12288, gpus[0].MemTotalMB)
+	assert.InDelta(t, 0, gpus[1].Util, 0.01, "[N/A] reads as 0")
+}

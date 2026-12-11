@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCan, useSession } from '@/features/auth/api'
 import { BroadcastDefaultsSettings, GeneralSettings, ImportExportSettings, NotificationSettings, ServerSettings } from './sections'
 import { ApiTokens } from './ApiTokens'
+import { HardwareSettings } from './HardwareSettings'
 import { BackupSettings } from './BackupSettings'
 import { ServerAdmin } from './ServerAdmin'
 import { TeamSettings } from './TeamSettings'
@@ -37,6 +38,7 @@ export function SettingsPage() {
             {canNotify && <TabsTrigger value="telegram">Telegram</TabsTrigger>}
             <TabsTrigger value="transfer">Import and export</TabsTrigger>
             {canManage && <TabsTrigger value="server">Server</TabsTrigger>}
+            {canManage && <TabsTrigger value="hardware">Hardware</TabsTrigger>}
             {canUpdate && <TabsTrigger value="updates">Updates</TabsTrigger>}
             {canUpdate && <TabsTrigger value="backup">Backup</TabsTrigger>}
             {canTeam && <TabsTrigger value="team">Team</TabsTrigger>}
@@ -49,6 +51,7 @@ export function SettingsPage() {
           {canNotify && <TabsContent value="notifications"><NotificationSettings /></TabsContent>}
           {canNotify && <TabsContent value="telegram"><TelegramSettings /></TabsContent>}
           <TabsContent value="transfer"><ImportExportSettings /></TabsContent>
+          {canManage && <TabsContent value="hardware"><HardwareSettings /></TabsContent>}
           {canManage && <TabsContent value="server" className="space-y-4">{canUpdate && <ServerAdmin />}<ServerSettings /></TabsContent>}
           {canUpdate && <TabsContent value="updates"><UpdateSettings /></TabsContent>}
           {canUpdate && <TabsContent value="backup"><BackupSettings /></TabsContent>}
