@@ -3,6 +3,7 @@ package broadcast
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -69,7 +70,7 @@ func (p *pusher) offer(chunk []byte) {
 
 func (p *pusher) loop() {
 	tag := "[→ " + p.spec.Label + "] "
-	attempt := 0
+	attempt, inputFailures := 0, 0
 	for {
 		if p.isStopped() {
 			return
@@ -82,6 +83,7 @@ func (p *pusher) loop() {
 		}
 		if live {
 			attempt = 0 // it worked for a while: start the backoff over
+			inputFailures = 0
 		}
 		attempt++
 		delay := Backoff(attempt, 2*time.Second, p.r.e.cfg.PusherBackoffMax)
@@ -95,6 +97,18 @@ func (p *pusher) loop() {
 		}
 		p.reconnects++
 		p.mu.Unlock()
+		// The encoded stream itself is unreadable (no audio or video
+		// parameters): reconnecting this destination can't fix that, only a
+		// fresh start of the whole run can.
+		if !live && unreadableInput(msg) {
+			inputFailures++
+			if inputFailures >= p.r.e.cfg.PusherInputFailures {
+				p.r.fail(fmt.Sprintf("%s couldn't reconnect %d times: the encoded stream is missing audio or video (%s). "+
+					"Restarting the broadcast with a fresh source connection.", p.spec.Label, inputFailures, msg))
+			}
+		} else {
+			inputFailures = 0
+		}
 		p.setState(OutputReconnecting, msg, int(delay.Seconds()+0.5))
 		select {
 		case <-time.After(delay):
@@ -119,6 +133,8 @@ func (p *pusher) runOnce(tag string) (bool, error) {
 	var progressLines []string
 	wentLive := false
 	lastStats := time.Time{}
+	var advMu sync.Mutex
+	lastFrame, advancedAt := int64(-1), time.Now()
 	h, err := process.Start(process.Spec{RunID: p.r.spec.RunID, Node: p.r.e.cfg.NodeID, Path: p.r.e.cfg.FFmpegPath, Args: args, Env: p.r.spec.Env, Stdin: stdinR},
 		process.Callbacks{
 			OnStderrLine: func(line string) {
@@ -143,6 +159,11 @@ func (p *pusher) runOnce(tag string) (bool, error) {
 						p.bytes = pr.TotalSize
 					}
 					p.mu.Unlock()
+					advMu.Lock()
+					if pr.Frame > lastFrame {
+						lastFrame, advancedAt = pr.Frame, time.Now()
+					}
+					advMu.Unlock()
 					if !wentLive && (pr.TotalSize > 0 || pr.Frame > 0) {
 						wentLive = true
 						p.mu.Lock()
@@ -173,6 +194,31 @@ func (p *pusher) runOnce(tag string) (bool, error) {
 	p.mu.Unlock()
 	p.setState(OutputConnecting, "", 0)
 
+	// A destination that stays connected but stops taking video (seen with
+	// Telegram: 0.1 fps for hours) is reconnected.
+	if limit := p.r.e.cfg.StallTimeout; limit > 0 {
+		go func() {
+			t := time.NewTicker(time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-h.Done():
+					return
+				case <-t.C:
+				}
+				advMu.Lock()
+				idle, hasVideo := time.Since(advancedAt), lastFrame > 0
+				advMu.Unlock()
+				// Audio-only streams have no frames to watch.
+				if hasVideo && wentLiveNow(p) && idle > limit {
+					p.r.onStderr(tag, fmt.Sprintf("[warning] the destination took no video for %s; reconnecting", idle.Round(time.Second)))
+					_ = process.KillGroup(h.Identity.PID, syscall.SIGKILL)
+					return
+				}
+			}
+		}()
+	}
+
 	// Copy queued chunks into the process until it exits or the queue closes.
 	writerDone := make(chan struct{})
 	go func() {
@@ -199,6 +245,26 @@ func (p *pusher) runOnce(tag string) (bool, error) {
 		return wentLive, errors.New("destination disconnected")
 	}
 	return wentLive, nil
+}
+
+// wentLiveNow reports whether this destination is currently live.
+func wentLiveNow(p *pusher) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.status == OutputLive
+}
+
+// unreadableInput tells FFmpeg errors about the encoded stream (missing
+// audio or video parameters) from errors about the destination.
+func unreadableInput(msg string) bool {
+	m := strings.ToLower(msg)
+	for _, s := range []string{"could not write header", "sample rate not set", "dimensions not set",
+		"could not find codec parameters", "non-existing pps", "no frame!"} {
+		if strings.Contains(m, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // drain discards chunks queued while the destination was down, so a new

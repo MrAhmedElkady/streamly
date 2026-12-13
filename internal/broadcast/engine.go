@@ -119,6 +119,18 @@ type Config struct {
 	// PusherBufferChunks bounds each destination's queue (64 KiB chunks).
 	// A destination that falls this far behind is restarted.
 	PusherBufferChunks int
+	// StallTimeout ends a live run whose output stops moving forward for
+	// this long: the source stopped sending audio or video, froze, or its
+	// timestamps jumped. FFmpeg keeps running in those cases and viewers see
+	// a frozen or black picture, so the run fails and recovery restarts it
+	// with a fresh source connection. A destination that stops accepting
+	// video this long is reconnected. Zero means 30s; negative turns it off.
+	StallTimeout time.Duration
+	// PusherInputFailures restarts the whole run when a destination fails
+	// this many times in a row because the encoded stream can't be read
+	// (no audio or video parameters): reconnecting it alone can't help.
+	// Zero means 3.
+	PusherInputFailures int
 }
 
 var (
@@ -153,6 +165,7 @@ type run struct {
 	pending      []ffmpeg.LogLine
 	buffer       []ffmpeg.LogLine
 	sourceErr    string // why the shared source ended, if it did
+	failReason   string // set when Streamly ends the run as a failure (watchdog)
 	stopping     bool
 	exited       bool
 	done         chan struct{}
@@ -163,6 +176,10 @@ type encoder struct {
 	handle   *process.Handle
 	progress ffmpeg.Progress
 	live     bool
+	// The furthest output time seen and when it last moved forward. FFmpeg
+	// reports the slowest stream, so a missing audio or video stream stops it.
+	outTime    time.Duration
+	advancedAt time.Time
 }
 
 func NewEngine(cfg Config, hooks Hooks) (*Engine, error) {
@@ -192,6 +209,12 @@ func NewEngine(cfg Config, hooks Hooks) (*Engine, error) {
 	}
 	if cfg.PusherBufferChunks <= 0 {
 		cfg.PusherBufferChunks = 128 // ~8 MiB
+	}
+	if cfg.StallTimeout == 0 {
+		cfg.StallTimeout = 30 * time.Second
+	}
+	if cfg.PusherInputFailures <= 0 {
+		cfg.PusherInputFailures = 3
 	}
 	if cfg.LogDir != "" {
 		if err := os.MkdirAll(cfg.LogDir, 0o750); err != nil {
@@ -294,11 +317,14 @@ func (e *Engine) Start(spec RunSpec) (process.Identity, error) {
 	}
 	go r.flushLoop()
 	go r.waitExit()
+	if e.cfg.StallTimeout > 0 {
+		go r.watchdog()
+	}
 	return first, nil
 }
 
 func (r *run) startEncoder(g GroupSpec, args []string, index int, stdin *os.File) (*encoder, error) {
-	enc := &encoder{group: g}
+	enc := &encoder{group: g, advancedAt: time.Now()}
 	tag := ""
 	if len(r.spec.Groups) > 1 {
 		tag = "[" + g.Key + "] "
@@ -481,6 +507,10 @@ func (r *run) onStderr(tag, raw string) {
 func (r *run) onEncoderProgress(enc *encoder, p ffmpeg.Progress) {
 	r.mu.Lock()
 	enc.progress = p
+	if p.OutTime > enc.outTime {
+		enc.outTime = p.OutTime
+		enc.advancedAt = time.Now()
+	}
 	encBecameLive := !enc.live && (p.Frame > 0 || p.OutTime > 0)
 	if encBecameLive {
 		enc.live = true
@@ -594,11 +624,16 @@ func (r *run) waitExit() {
 	r.exited = true
 	report := ExitReport{
 		RunID: r.spec.RunID, BroadcastID: r.spec.BroadcastID,
-		Requested: stopping || exit.Requested, WentLive: r.liveAt != nil,
+		// A run Streamly ended itself (watchdog) is a failure, so recovery
+		// restarts it, even though its encoders were asked to stop.
+		Requested: (stopping || exit.Requested) && r.failReason == "", WentLive: r.liveAt != nil,
 		ExitCode: exit.Code, Signal: exit.Signal, LastError: r.lastError,
 	}
 	if r.sourceErr != "" && !report.Requested {
 		report.LastError = r.sourceErr // the encoder only saw its input end
+	}
+	if r.failReason != "" {
+		report.LastError = r.failReason
 	}
 	if r.liveAt != nil {
 		report.Uptime = time.Since(*r.liveAt)
@@ -624,6 +659,64 @@ func (r *run) waitExit() {
 		}
 		r.e.mu.Unlock()
 	})
+}
+
+// watchdog fails a live run whose output stopped moving forward (see
+// Config.StallTimeout).
+func (r *run) watchdog() {
+	limit := r.e.cfg.StallTimeout
+	tick := limit / 6
+	if tick < 200*time.Millisecond {
+		tick = 200 * time.Millisecond
+	} else if tick > 5*time.Second {
+		tick = 5 * time.Second
+	}
+	t := time.NewTicker(tick)
+	defer t.Stop()
+	for {
+		select {
+		case <-r.done:
+			return
+		case <-t.C:
+		}
+		r.mu.Lock()
+		var stalled time.Duration
+		if !r.stopping && !r.exited && r.liveAt != nil {
+			for _, enc := range r.encoders {
+				if idle := time.Since(enc.advancedAt); idle > limit {
+					stalled = idle
+					break
+				}
+			}
+		}
+		r.mu.Unlock()
+		if stalled > 0 {
+			r.fail(fmt.Sprintf("No new audio or video for %s: the source stopped sending, froze, or its timestamps jumped. "+
+				"Restarting with a fresh source connection.", stalled.Round(time.Second)))
+			return
+		}
+	}
+}
+
+// fail ends the run as a failure with the given reason: recovery then
+// starts it again. The shared source connection is dropped too, so the
+// next attempt opens a fresh one instead of reusing a broken stream.
+func (r *run) fail(reason string) {
+	r.mu.Lock()
+	if r.stopping || r.exited || r.failReason != "" {
+		r.mu.Unlock()
+		return
+	}
+	r.failReason = reason
+	r.stopping = true
+	encs := append([]*encoder(nil), r.encoders...)
+	r.mu.Unlock()
+
+	r.onStderr("[watchdog] ", "[error] "+reason)
+	r.e.dropRelaysOf(r.spec.RunID)
+	for _, enc := range encs {
+		go func(h *process.Handle) { _ = h.Stop(context.Background(), r.e.cfg.StopGrace) }(enc.handle)
+	}
 }
 
 // abort kills everything immediately (start failure or shutdown timeout).

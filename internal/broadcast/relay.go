@@ -307,6 +307,38 @@ func (rl *relay) wait() {
 	}
 }
 
+// dropRelaysOf stops the source connections a run reads, at once (no
+// linger): the run failed because of its source, so the next attempt must
+// open a fresh connection. Other runs on the same source end with it and
+// recover too.
+func (e *Engine) dropRelaysOf(runID string) {
+	prefix := runID + "/"
+	var drop []*relay
+	e.mu.Lock()
+	for _, rl := range e.relays {
+		rl.mu.Lock()
+		for id := range rl.subs {
+			if strings.HasPrefix(id, prefix) {
+				drop = append(drop, rl)
+				break
+			}
+		}
+		rl.mu.Unlock()
+	}
+	e.mu.Unlock()
+	for _, rl := range drop {
+		rl.mu.Lock()
+		rl.closed = true
+		if rl.linger != nil {
+			rl.linger.Stop()
+			rl.linger = nil
+		}
+		rl.mu.Unlock()
+		rl.forget()
+		go func(h *process.Handle) { _ = h.Stop(context.Background(), 2*time.Second) }(rl.handle)
+	}
+}
+
 func (rl *relay) forget() {
 	rl.e.mu.Lock()
 	if rl.e.relays[rl.key] == rl {
