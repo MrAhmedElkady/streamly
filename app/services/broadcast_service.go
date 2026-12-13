@@ -489,7 +489,7 @@ func (s *BroadcastService) Delete(id string, userID string) error {
 		if err := tx.LockForUpdate().Where("id", id).First(&b); err != nil || b.ID == "" {
 			return ErrNotFound
 		}
-		if broadcast.Status(b.Status).IsActive() {
+		if broadcast.Status(b.Status).IsActive() && s.hasActiveRun(id) {
 			return &ConflictError{Message: "Stop the broadcast before deleting it."}
 		}
 		s.cancelRecovery(id)
@@ -1273,6 +1273,7 @@ func (s *BroadcastService) Stop(id, userID string) error {
 
 	var run models.BroadcastRun
 	var from string
+	settled := false
 	err := facades.Orm().Transaction(func(tx orm.Query) error {
 		var b models.Broadcast
 		if err := tx.LockForUpdate().Where("id", id).First(&b); err != nil || b.ID == "" {
@@ -1281,7 +1282,16 @@ func (s *BroadcastService) Stop(id, userID string) error {
 		from = b.Status
 		if err := tx.Where("broadcast_id", id).Where("status IN ?", []string{"starting", "live", "reconnecting", "stopping"}).
 			First(&run); err != nil || run.ID == "" {
-			return &ConflictError{Message: "This broadcast isn't running."}
+			if !broadcast.Status(b.Status).IsActive() {
+				return &ConflictError{Message: "This broadcast isn't running."}
+			}
+			// It shows as running but nothing runs it (its server went
+			// away mid-recovery, for example): just mark it stopped.
+			settled = true
+			if _, err := tx.Model(&models.Broadcast{}).Where("id", id).Update("status", string(broadcast.Stopped)); err != nil {
+				return err
+			}
+			return s.event(tx, id, nil, "stopped", from, string(broadcast.Stopped), map[string]any{"reason": "no running process"})
 		}
 		if run.Status == string(broadcast.Stopping) {
 			return nil
@@ -1296,6 +1306,14 @@ func (s *BroadcastService) Stop(id, userID string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if settled {
+		s.publishStatus(id, string(broadcast.Stopped), nil)
+		if userID != "" {
+			s.audit.Record(nil, AuditEntry{ActorID: userID, Action: "broadcast.stopped", SubjectType: "broadcast", SubjectID: id,
+				Changes: map[string]any{"reason": "no running process"}})
+		}
+		return nil
 	}
 	s.publishStatus(id, string(broadcast.Stopping), &run)
 	if userID != "" {
@@ -1662,8 +1680,57 @@ func (s *BroadcastService) scheduleRecovery(broadcastID string, attempt int, del
 		s.mu.Unlock()
 		if _, err := s.start(broadcastID, "recovery", "", attempt); err != nil {
 			s.p.Logger.Warn("recovery start failed", "broadcast_id", broadcastID, "attempt", attempt, "error", err)
+			s.recoveryStartFailed(broadcastID, attempt, err)
 		}
 	})
+}
+
+// recoveryStartFailed handles a recovery attempt that could not even start
+// (its server is offline or full). Without this the broadcast stayed
+// "reconnecting" with no run and no timer: Stop said it wasn't running and
+// Delete said to stop it first. It tries again while the recovery policy
+// allows, then settles as failed.
+func (s *BroadcastService) recoveryStartFailed(broadcastID string, attempt int, cause error) {
+	var b models.Broadcast
+	if err := facades.Orm().Query().Where("id", broadcastID).First(&b); err != nil || b.ID == "" {
+		return
+	}
+	if b.Status != string(broadcast.Reconnecting) || s.hasActiveRun(broadcastID) {
+		return // stopped, deleted or started meanwhile
+	}
+	policy := b.RecoveryPolicy
+	next := attempt + 1
+	if policy.Enabled && (policy.MaxAttempts == 0 || next <= policy.MaxAttempts) {
+		delay := broadcast.Backoff(next-1, time.Duration(policy.InitialBackoffSecs)*time.Second,
+			time.Duration(policy.MaxBackoffSecs)*time.Second)
+		s.scheduleRecovery(broadcastID, next, delay)
+		return
+	}
+	msg := userMessage(cause)
+	err := facades.Orm().Transaction(func(tx orm.Query) error {
+		res, err := tx.Model(&models.Broadcast{}).Where("id", broadcastID).Where("status", string(broadcast.Reconnecting)).
+			Update("status", string(broadcast.Failed))
+		if err != nil || res.RowsAffected == 0 {
+			return err
+		}
+		return s.event(tx, broadcastID, nil, string(broadcast.Failed), string(broadcast.Reconnecting), string(broadcast.Failed),
+			map[string]any{"reason": "recovery_failed", "error": truncate(msg, 500), "attempt": attempt})
+	})
+	if err != nil {
+		s.p.Logger.Error("recovery give up", "broadcast_id", broadcastID, "error", err)
+		return
+	}
+	s.publishStatus(broadcastID, string(broadcast.Failed), nil)
+	Notify().Emit(NotificationEvent{Type: "broadcast.failed", Title: s.name(broadcastID) + " failed",
+		Body: msg, Link: "/broadcasts/" + broadcastID, DedupeKey: broadcastID,
+		Data: map[string]any{"broadcast_id": broadcastID, "error": msg}})
+}
+
+// hasActiveRun reports whether the broadcast has a run that isn't finished.
+func (s *BroadcastService) hasActiveRun(broadcastID string) bool {
+	var n int64
+	_ = facades.Orm().Query().Raw(`SELECT count(*) FROM broadcast_runs WHERE broadcast_id = ? AND status IN ('starting','live','reconnecting','stopping')`, broadcastID).Scan(&n)
+	return n > 0
 }
 
 // cancelRecovery stops a pending recovery timer; reports whether one existed.
