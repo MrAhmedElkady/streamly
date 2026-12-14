@@ -371,6 +371,7 @@ func (r *run) startEncoder(g GroupSpec, args []string, index int, stdin *os.File
 	var pushers []*pusher
 	for _, ps := range g.Pushers {
 		p := newPusher(r, ps)
+		p.enc = enc
 		r.pushers[ps.DestinationID] = p
 		pushers = append(pushers, p)
 	}

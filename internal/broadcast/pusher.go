@@ -19,10 +19,19 @@ import (
 // pusher receives starts on a packet boundary.
 const tsChunk = 188 * 348 // 65,424 bytes
 
+// keyWait is how long a new connection waits for a video keyframe before
+// it takes the stream as it is (a source with very long GOPs).
+const keyWait = 10 * time.Second
+
+// encoderIdle is how long the encoder may produce nothing before a quiet
+// destination is blamed on it instead of on the destination.
+const encoderIdle = 3 * time.Second
+
 // pusher keeps one destination connected: it runs a copy-only FFmpeg fed
 // from the encoder's MPEG-TS, and restarts it with backoff when it fails.
 type pusher struct {
 	r    *run
+	enc  *encoder // the encoder this destination copies
 	spec PusherSpec
 	ch   chan []byte
 
@@ -37,6 +46,8 @@ type pusher struct {
 	stopped    bool
 	stopCh     chan struct{}
 	overflow   bool
+	waitKey    bool      // a new connection: start at the next keyframe
+	waitSince  time.Time // when waitKey was set
 }
 
 func newPusher(r *run, spec PusherSpec) *pusher {
@@ -45,10 +56,23 @@ func newPusher(r *run, spec PusherSpec) *pusher {
 }
 
 // offer queues a chunk without ever blocking the encoder. If the queue is
-// full the destination is too slow: drop it and restart it.
-func (p *pusher) offer(chunk []byte) {
+// full the destination is too slow: drop it and restart it. A connection
+// that just started gets the program tables, then the stream from the next
+// video keyframe (key is its offset in chunk, or -1).
+func (p *pusher) offer(chunk []byte, key int, header []byte, hasVideo bool) {
 	p.mu.Lock()
 	running := p.handle != nil && !p.stopped
+	if running && p.waitKey {
+		switch {
+		case key >= 0 && header != nil:
+			chunk = append(append(make([]byte, 0, len(header)+len(chunk)-key), header...), chunk[key:]...)
+			p.waitKey = false
+		case header != nil && !hasVideo, time.Since(p.waitSince) > keyWait:
+			p.waitKey = false
+		default:
+			running = false // still waiting for a keyframe
+		}
+	}
 	p.mu.Unlock()
 	if !running {
 		return
@@ -185,6 +209,7 @@ func (p *pusher) runOnce(tag string) (bool, error) {
 	}
 	p.mu.Lock()
 	p.handle, p.stdin, p.overflow = h, stdinW, false
+	p.waitKey, p.waitSince = true, time.Now()
 	if p.stopped {
 		p.mu.Unlock()
 		stdinW.Close()
@@ -205,6 +230,20 @@ func (p *pusher) runOnce(tag string) (bool, error) {
 				case <-h.Done():
 					return
 				case <-t.C:
+				}
+				// The encoder itself is producing nothing (its source
+				// dropped): no destination can take video, and reconnecting
+				// them won't help. Their clock starts again with the encoder.
+				if p.enc != nil {
+					p.r.mu.Lock()
+					encQuiet := time.Since(p.enc.advancedAt) > encoderIdle
+					p.r.mu.Unlock()
+					if encQuiet {
+						advMu.Lock()
+						advancedAt = time.Now()
+						advMu.Unlock()
+						continue
+					}
 				}
 				advMu.Lock()
 				idle, hasVideo := time.Since(advancedAt), lastFrame > 0
@@ -335,13 +374,16 @@ func (p *pusher) emit() {
 // It never blocks on a pusher; when the encoder exits it closes the queues.
 func fanout(src *os.File, pushers []*pusher) {
 	defer src.Close()
+	ts := newTSTracker()
 	for {
 		buf := make([]byte, tsChunk)
 		n, err := io.ReadFull(src, buf)
 		if n > 0 {
 			chunk := buf[:n]
+			key := ts.scan(chunk)
+			header, hasVideo := ts.header(), ts.hasVideo()
 			for _, p := range pushers {
-				p.offer(chunk)
+				p.offer(chunk, key, header, hasVideo)
 			}
 		}
 		if err != nil {
