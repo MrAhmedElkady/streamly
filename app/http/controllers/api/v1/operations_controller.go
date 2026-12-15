@@ -59,8 +59,20 @@ func (c *OperationsController) Servers(ctx http.Context) http.Response {
 			"go_version": s.GoVersion, "ffmpeg_version": s.FFmpegVersion, "cpu_model": s.CPUModel, "cpu_cores": s.CPUCores,
 			"ram_total_bytes": s.RAMTotalBytes, "status": s.Status, "max_concurrent_runs": s.MaxConcurrentRuns,
 			"last_heartbeat_at": s.LastHeartbeatAt, "capabilities": s.Capabilities, "active_runs": active, "labels": s.Labels,
-			"agent_version": s.AgentVersion, "update_to": nil,
+			"agent_version": s.AgentVersion, "update_to": nil, "description": s.Description,
 		}
+		// The broadcasts assigned to it (no server = this one), so it is
+		// clear which channels each machine carries.
+		type assigned struct {
+			ID          string `json:"id"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Status      string `json:"status"`
+		}
+		bl := []assigned{}
+		_ = facades.Orm().Query().Raw(`SELECT id, name, description, status FROM broadcasts WHERE deleted_at IS NULL
+			AND (server_id = ? OR (? AND (server_id IS NULL OR server_id = ''))) ORDER BY name`, s.ID, s.Kind == "local").Scan(&bl)
+		row["broadcasts"] = bl
 		if s.Kind == "local" {
 			row["agent_version"] = buildinfo.Version
 		} else if semver.IsValid(buildinfo.Version) && s.AgentVersion != buildinfo.Version {

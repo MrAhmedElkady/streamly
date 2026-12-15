@@ -20,6 +20,10 @@ export interface HostMetrics {
 export interface Server {
   id: string
   name: string
+  /** What the owner noted it is for. */
+  description: string
+  /** Broadcasts assigned to it (none chosen = the local server). */
+  broadcasts: { id: string; name: string; description: string; status: string }[]
   kind: 'local' | 'remote'
   hostname: string
   ip_address: string | null

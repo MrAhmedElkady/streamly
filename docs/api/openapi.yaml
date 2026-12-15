@@ -4245,6 +4245,64 @@
             "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
           }
         }
+      },
+      "patch": {
+        "summary": "Rename a server and set its description (what it carries)",
+        "tags": [
+          "Servers"
+        ],
+        "operationId": "patch_servers_by_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerEdit"
+              }
+            }
+          }
+        },
+        "x-permission": "servers.manage",
+        "description": "Requires the `servers.manage` permission.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "419": {
+            "description": "CSRF token missing or stale"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Redis unreachable (code: unavailable); retry after Retry-After seconds"
+          }
+        }
       }
     },
     "/servers/{id}/update": {
@@ -6017,6 +6075,22 @@
           "confirm": {
             "type": "string",
             "description": "restore: must be RESTORE"
+          }
+        }
+      },
+      "ServerEdit": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000
           }
         }
       },

@@ -60,6 +60,13 @@ type PreviewService struct {
 	root string
 	mu   sync.Mutex
 	live map[string]*previewProc
+	// sourceID → the agent run whose preview is shown (served by the agent)
+	remote map[string]remotePreview
+}
+
+type remotePreview struct {
+	node  *RemoteNode
+	runID string
 }
 
 var (
@@ -69,7 +76,7 @@ var (
 
 func Previews() *PreviewService {
 	previewOnce.Do(func() {
-		previewSvc = &PreviewService{p: platform.Get(), root: path.Storage("previews"), live: map[string]*previewProc{}}
+		previewSvc = &PreviewService{p: platform.Get(), root: path.Storage("previews"), live: map[string]*previewProc{}, remote: map[string]remotePreview{}}
 		_ = os.RemoveAll(previewSvc.root) // leftovers from a previous run
 		go previewSvc.reap()
 	})
@@ -100,6 +107,14 @@ func (s *PreviewService) Playlist(ctx context.Context, sourceID string) ([]byte,
 // PlaylistFor is Playlist for any input; key names the preview (its
 // segments are served under it).
 func (s *PreviewService) PlaylistFor(ctx context.Context, sourceID string, resolve PreviewInput) ([]byte, error) {
+	// A broadcast on an agent holds the source's connection: show the
+	// source as that agent receives it instead of opening a second one.
+	if n, runID, ok := Broadcasts().RemoteSourceRun(sourceID); ok {
+		return s.remotePlaylist(ctx, sourceID, n, runID)
+	}
+	s.mu.Lock()
+	delete(s.remote, sourceID)
+	s.mu.Unlock()
 	proc, err := s.ensure(ctx, sourceID, resolve)
 	if err != nil {
 		return nil, err
@@ -128,10 +143,45 @@ func (s *PreviewService) PlaylistFor(ctx context.Context, sourceID string, resol
 	}
 }
 
+func (s *PreviewService) remotePlaylist(ctx context.Context, sourceID string, n *RemoteNode, runID string) ([]byte, error) {
+	s.Stop(sourceID) // a local preview of it would hold a second connection
+	s.mu.Lock()
+	s.remote[sourceID] = remotePreview{node: n, runID: runID}
+	s.mu.Unlock()
+	deadline := time.Now().Add(previewReady)
+	for {
+		d, err := n.PreviewFile(runID, "index.m3u8")
+		if err != nil {
+			return nil, &ConflictError{Message: "The preview from " + n.name + " failed: " + err.Error()}
+		}
+		if !d.Pending {
+			return d.Data, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			return nil, &ConflictError{Message: "The source did not send any video in time on " + n.name + "."}
+		}
+	}
+}
+
 // Segment returns one segment of a running preview.
 func (s *PreviewService) Segment(sourceID, name string) ([]byte, error) {
 	if !previewFileRe.MatchString(name) || strings.HasSuffix(name, ".m3u8") {
 		return nil, ErrPreviewFile
+	}
+	s.mu.Lock()
+	rp, remote := s.remote[sourceID]
+	s.mu.Unlock()
+	if remote {
+		d, err := rp.node.PreviewFile(rp.runID, name)
+		if err != nil || len(d.Data) == 0 {
+			return nil, ErrNotFound
+		}
+		return d.Data, nil
 	}
 	s.mu.Lock()
 	proc := s.live[sourceID]

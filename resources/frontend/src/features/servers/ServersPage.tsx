@@ -15,6 +15,10 @@ import { cn } from '@/lib/utils'
 import { MetricChart } from './MetricChart'
 import { useServerMetrics, useServers, type Server } from './api'
 import { AddServerDialog } from './AddServerDialog'
+import { EditServerDialog } from './EditServerDialog'
+import { Link } from 'react-router'
+import { StatusDot } from '@/components/StatusDot'
+import type { Broadcast } from '@/types/api'
 
 const STATUS: Record<Server['status'], { dot: string; label: string }> = {
   online: { dot: 'bg-status-live', label: 'Online' },
@@ -72,10 +76,12 @@ function ServerCard({ server: s }: { server: Server }) {
             {s.hostname}, {s.os}/{s.arch}, {s.cpu_cores} cores{s.cpu_model ? `, ${s.cpu_model}` : ''}
             {s.agent_version && <> · Streamly {s.agent_version}</>}
           </p>
+          {s.description && <p className="mt-1 max-w-[70ch] text-sm whitespace-pre-line text-foreground/90">{s.description}</p>}
         </div>
         <span className="inline-flex items-center gap-1.5 text-xs"><span className={cn('size-2 rounded-full', st.dot)} />{st.label}</span>
         <span className="tabular text-xs text-muted-foreground">{s.active_runs} of {s.max_concurrent_runs} broadcasts</span>
         <span className="text-xs text-subtle-foreground">heartbeat {timeAgo(s.last_heartbeat_at)}</span>
+        <EditServerDialog server={s} />
         {s.kind === 'remote' && s.update_to && <UpdateAgent server={s} />}
         {s.kind === 'remote' && <RemoveServer server={s} />}
       </div>
@@ -85,6 +91,21 @@ function ServerCard({ server: s }: { server: Server }) {
           <code className="font-mono text-foreground">sudo systemctl restart streamly-agent</code> · logs: <code className="font-mono text-foreground">journalctl -u streamly-agent -n 50</code>
         </p>
       )}
+      <div className="border-b border-border px-5 py-3">
+        <p className="mb-1.5 text-xs text-muted-foreground">Broadcasts on this server</p>
+        {s.broadcasts?.length ? (
+          <ul className="flex flex-wrap gap-2">
+            {s.broadcasts.map((b) => (
+              <li key={b.id}>
+                <Link to={`/broadcasts/${b.id}`} title={b.description || undefined}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface-sunken/40 px-2 py-1 text-xs hover:border-brand hover:text-brand">
+                  <StatusDot status={b.status as Broadcast['status']} showLabel={false} /><span className="font-medium">{b.name}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-xs text-subtle-foreground">None. Pick this server in a broadcast's settings to run it here.</p>}
+      </div>
       <div className="grid gap-6 px-5 py-4 md:grid-cols-4">
         <Meter label="CPU" value={m?.cpu_percent ?? NaN} detail={m ? `load ${m.load_1.toFixed(2)}` : ''} />
         <Meter label="Memory" value={m && ramTotal ? (m.ram_used_bytes / ramTotal) * 100 : NaN} detail={m ? `${formatBytes(m.ram_used_bytes)} of ${formatBytes(ramTotal)}` : ''} />

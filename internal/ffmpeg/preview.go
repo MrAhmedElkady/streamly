@@ -52,3 +52,22 @@ func BuildPreviewArgs(in InputSpec, dir string, burst bool) ([]string, error) {
 	)
 	return args, nil
 }
+
+// BuildTapPreviewArgs turns the MPEG-TS of a source relay (on stdin) into a
+// live HLS preview in dir. Video is copied, not re-encoded: it costs next to
+// no CPU on a server that is already encoding the broadcast. Audio becomes
+// AAC so browsers can play it (IPTV often carries MP2 or AC-3).
+func BuildTapPreviewArgs(dir string) ([]string, error) {
+	if !filepath.IsAbs(dir) || strings.ContainsAny(dir, "\x00\n") {
+		return nil, fmt.Errorf("%w: preview directory must be absolute", ErrInvalidSpec)
+	}
+	return []string{"-hide_banner", "-loglevel", "error",
+		"-fflags", "+genpts+discardcorrupt", "-f", "mpegts", "-i", "pipe:0",
+		"-map", "0:v:0", "-map", "0:a:0?",
+		"-c:v", "copy", "-c:a", "aac", "-b:a", "64k", "-ac", "2", "-ar", "44100",
+		"-f", "hls", "-hls_time", "2", "-hls_list_size", "6",
+		"-hls_flags", "delete_segments+omit_endlist+independent_segments+temp_file",
+		"-hls_segment_filename", filepath.Join(dir, "seg%05d.ts"),
+		filepath.Join(dir, "index.m3u8"),
+	}, nil
+}

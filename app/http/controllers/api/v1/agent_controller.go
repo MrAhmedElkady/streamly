@@ -69,3 +69,15 @@ func (c *AgentController) RemoveServer(ctx http.Context) http.Response {
 	}
 	return api.Data(ctx, http.StatusOK, http.Json{"deleted": true})
 }
+
+// EditServer renames a server and sets its description.
+func (c *AgentController) EditServer(ctx http.Context) http.Response {
+	var in services.ServerEdit
+	if res, ok := bind(ctx, &in); !ok {
+		return res
+	}
+	if err := services.Nodes().Edit(ctx.Request().Route("id"), in); err != nil {
+		return fail(ctx, err)
+	}
+	return api.Data(ctx, http.StatusOK, http.Json{"saved": true})
+}

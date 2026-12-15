@@ -10,6 +10,7 @@ import (
 type StreamingServer struct {
 	Model
 	Name              string           `json:"name"`
+	Description       string           `json:"description"`
 	Kind              string           `json:"kind"`
 	Hostname          string           `json:"hostname"`
 	IPAddress         *string          `gorm:"column:ip_address" json:"ip_address"`

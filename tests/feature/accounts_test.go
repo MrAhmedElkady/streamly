@@ -70,6 +70,8 @@ func (s *AccountsSuite) do(sess session, method, path, body string) (int, string
 		res, err = req.Post(path, strings.NewReader(body))
 	case "PUT":
 		res, err = req.Put(path, strings.NewReader(body))
+	case "PATCH":
+		res, err = req.Patch(path, strings.NewReader(body))
 	case "DELETE":
 		res, err = req.Delete(path, strings.NewReader(body))
 	default:

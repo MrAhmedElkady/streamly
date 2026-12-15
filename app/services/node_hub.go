@@ -449,6 +449,12 @@ type RemoteNode struct {
 	pending   map[string]chan node.Result
 	runs      map[string]*remoteRun
 	closed    bool
+
+	features map[string]bool // what the agent understands (Hello)
+
+	evMu   sync.Mutex
+	events []runEvent
+	evWake chan struct{}
 }
 
 type remoteRun struct {
@@ -555,6 +561,45 @@ func (n *RemoteNode) SetText(runID, path, text string) error {
 	return nil
 }
 
+// Has reports whether the agent understands a feature (node.Feature*).
+func (n *RemoteNode) Has(feature string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.features[feature]
+}
+
+// SetFile replaces an overlay file (a layer PNG) of a run on the agent.
+func (n *RemoteNode) SetFile(runID, path string, data []byte) error {
+	res, err := n.request(node.TypeOverlayFile, node.OverlayFile{RunID: runID, Path: path, Data: data}, 20*time.Second)
+	if err != nil {
+		return err
+	}
+	if !res.OK {
+		return errors.New(res.Error)
+	}
+	return nil
+}
+
+// PreviewFile fetches a file of the Studio preview of a run's source.
+func (n *RemoteNode) PreviewFile(runID, name string) (node.PreviewData, error) {
+	res, err := n.request(node.TypePreview, node.PreviewFile{RunID: runID, Name: name}, 20*time.Second)
+	if err != nil {
+		return node.PreviewData{}, err
+	}
+	if !res.OK {
+		return node.PreviewData{}, errors.New(res.Error)
+	}
+	var d node.PreviewData
+	_ = json.Unmarshal(res.Data, &d)
+	return d, nil
+}
+
+// RemoteHas reports whether a connected remote server supports a feature.
+func RemoteHas(serverID, feature string) bool {
+	n := Nodes().get(serverID)
+	return n != nil && n.Has(feature)
+}
+
 func (n *RemoteNode) Snapshot(runID string) (broadcast.Snapshot, bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -593,8 +638,85 @@ func (n *RemoteNode) ActiveCount() int {
 	return c
 }
 
+// runEvent is an agent event waiting for the event worker.
+type runEvent struct {
+	typ string
+	ev  node.RunEvent
+}
+
+// queueEvent hands a run event to the worker. The read loop must never run
+// the hooks itself: a hook can send a request to this agent (an exit report
+// that ends a restart starts the broadcast again), and the answer to that
+// request can only arrive through the read loop. Running it inline
+// deadlocked the connection: no answers, no heartbeats, "offline".
+func (n *RemoteNode) queueEvent(typ string, ev node.RunEvent) {
+	n.evMu.Lock()
+	n.events = append(n.events, runEvent{typ: typ, ev: ev})
+	n.evMu.Unlock()
+	select {
+	case n.evWake <- struct{}{}:
+	default:
+	}
+}
+
+// eventWorker runs the hooks of queued events in arrival order.
+func (n *RemoteNode) eventWorker(bs *BroadcastService) {
+	for {
+		n.evMu.Lock()
+		batch := n.events
+		n.events = nil
+		n.evMu.Unlock()
+		for _, e := range batch {
+			n.onRunEvent(bs, e.typ, e.ev)
+		}
+		if len(batch) > 0 {
+			continue
+		}
+		select {
+		case <-n.evWake:
+		case <-n.ctx.Done():
+			// Events that arrived just before the disconnect still count
+			// (an exit report is not sent twice).
+			n.evMu.Lock()
+			batch := n.events
+			n.events = nil
+			n.evMu.Unlock()
+			for _, e := range batch {
+				n.onRunEvent(bs, e.typ, e.ev)
+			}
+			return
+		}
+	}
+}
+
+// keepalive pings the agent; a connection that stops answering (a dead
+// NAT entry, a frozen peer) is closed so the agent dials again at once
+// instead of looking connected while nothing gets through.
+func (n *RemoteNode) keepalive() {
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-t.C:
+			ctx, cancel := context.WithTimeout(n.ctx, 45*time.Second)
+			err := n.conn.Ping(ctx)
+			cancel()
+			if err != nil && n.ctx.Err() == nil {
+				n.hub.p.Logger.Warn("agent stopped answering; dropping the connection", "server", n.name, "error", err)
+				_ = n.conn.CloseNow()
+				return
+			}
+		case <-n.ctx.Done():
+			return
+		}
+	}
+}
+
 func (n *RemoteNode) readLoop() {
 	bs := Broadcasts()
+	n.evWake = make(chan struct{}, 1)
+	go n.eventWorker(bs)
+	go n.keepalive()
 	for {
 		_, data, err := n.conn.Read(n.ctx)
 		if err != nil {
@@ -627,12 +749,18 @@ func (n *RemoteNode) readLoop() {
 			if json.Unmarshal(env.Payload, &ev) != nil {
 				continue
 			}
-			n.onRunEvent(bs, env.Type, ev)
+			n.queueEvent(env.Type, ev)
 		}
 	}
 }
 
 func (n *RemoteNode) onHello(h node.Hello) {
+	n.mu.Lock()
+	n.features = map[string]bool{}
+	for _, f := range h.Features {
+		n.features[f] = true
+	}
+	n.mu.Unlock()
 	capsJSON, _ := json.Marshal(h.Host.Capabilities)
 	version := ""
 	if h.Host.Capabilities != nil {
@@ -727,4 +855,33 @@ func (n *RemoteNode) onRunEvent(bs *BroadcastService, typ string, ev node.RunEve
 			bs.RunExited(*ev.Exit)
 		}
 	}
+}
+
+// ServerEdit is what the owner can change about a server.
+type ServerEdit struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// Edit renames a server and sets its description.
+func (h *NodeHub) Edit(id string, in ServerEdit) error {
+	name := strings.TrimSpace(in.Name)
+	if name == "" || len(name) > 80 {
+		return fieldError("name", "Give the server a name up to 80 characters.")
+	}
+	desc := strings.TrimSpace(in.Description)
+	if len(desc) > 1000 {
+		return fieldError("description", "Keep the description under 1000 characters.")
+	}
+	res, err := facades.Orm().Query().Exec(`UPDATE streaming_servers SET name = ?, description = ?, updated_at = now() WHERE id = ? AND deleted_at IS NULL`, name, desc, id)
+	if err != nil {
+		if sqlitedb.IsUnique(err, "streaming_servers.name") {
+			return fieldError("name", "A server with that name already exists.")
+		}
+		return err
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }

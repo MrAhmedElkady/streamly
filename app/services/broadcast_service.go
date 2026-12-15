@@ -24,6 +24,7 @@ import (
 	"streamly/app/platform"
 	"streamly/internal/broadcast"
 	"streamly/internal/ffmpeg"
+	"streamly/internal/node"
 	"streamly/internal/overlay"
 	"streamly/internal/process"
 	"streamly/internal/sqlitedb"
@@ -72,7 +73,9 @@ type BroadcastService struct {
 	shuttingDown atomic.Bool
 	overlays     map[string]*runOverlay // runID → compiled overlay (for live text)
 	snapshots    map[string]runSnapshot // sourceID → frame written by a local run
-	stopReasons  map[string]string      // broadcastID → end reason for the next requested stop
+	// sourceID → the agent run holding its connection (Studio previews)
+	remoteSources map[string]remoteSource
+	stopReasons   map[string]string // broadcastID → end reason for the next requested stop
 }
 
 // SetStopReason records why the next requested stop happens (e.g. schedule_end).
@@ -152,7 +155,7 @@ func Broadcasts() *BroadcastService {
 		s := &BroadcastService{
 			p: p, sources: Sources(), dests: Destinations(), audit: NewAuditService(),
 			recovery: map[string]*time.Timer{}, restarting: map[string]bool{},
-			stats: map[string]*statBucket{}, logBudget: map[string]*logBudget{}, overlays: map[string]*runOverlay{}, snapshots: map[string]runSnapshot{},
+			stats: map[string]*statBucket{}, logBudget: map[string]*logBudget{}, overlays: map[string]*runOverlay{}, snapshots: map[string]runSnapshot{}, remoteSources: map[string]remoteSource{},
 			stopReasons: map[string]string{},
 		}
 		engine, err := broadcast.NewEngine(broadcast.Config{
@@ -811,7 +814,10 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 			srv = *b.ServerID
 		}
 		local := srv == "" || srv == s.p.LocalServerID()
-		target := CompileTarget{Dir: dir, FPS: fps, Height: maxHeight, Static: local, Start: time.Now()}
+		// Swappable layers (saves go on air without a restart) locally and
+		// on agents that can receive the new images.
+		swappable := local || RemoteHas(srv, node.FeatureOverlayFile)
+		target := CompileTarget{Dir: dir, FPS: fps, Height: maxHeight, Static: swappable, Start: time.Now()}
 		var err error
 		if compiled, err = Overlays().CompileFor(context.Background(), *b.OverlayTemplateID, target); err != nil {
 			return broadcast.RunSpec{}, err
@@ -860,6 +866,13 @@ func (s *BroadcastService) buildSpec(b *models.Broadcast, src *models.Source, ru
 			if len(targets) > 1 {
 				g.Pipeline.Strategy = ffmpeg.StrategyTee
 			}
+		}
+		if len(spec.Groups) == 0 && b.ServerID != nil && *b.ServerID != "" && *b.ServerID != s.p.LocalServerID() {
+			// The Studio previews this source through the agent, which
+			// holds its connection.
+			s.mu.Lock()
+			s.remoteSources[src.ID] = remoteSource{serverID: *b.ServerID, runID: runID}
+			s.mu.Unlock()
 		}
 		if len(spec.Groups) == 0 && (b.ServerID == nil || *b.ServerID == "" || *b.ServerID == s.p.LocalServerID()) {
 			// One frame a second of the source, for the Studio while this
@@ -979,7 +992,7 @@ func (s *BroadcastService) ApplyOverlay(ctx context.Context, templateID string) 
 		case o == nil || o.templateID != templateID:
 			res.Reason = "It started with another version of the overlay."
 		case o.signature == "" && o.serverID != "" && o.serverID != s.p.LocalServerID():
-			res.Reason = "Broadcasts on a remote server apply overlay changes when they restart."
+			res.Reason = "This server's agent is older and applies overlay changes when the broadcast restarts. Update it (Servers), then restart once."
 		case o.signature == "":
 			res.Reason = "This broadcast was started by an older version of Streamly. Restart it once; after that, saves go on air without a restart."
 		default:
@@ -1019,6 +1032,14 @@ func (s *BroadcastService) applyTo(ctx context.Context, o *runOverlay) error {
 		_ = os.RemoveAll(dir)
 		return err
 	}
+	// On an agent, the new images and texts are sent to it as well.
+	var remote *RemoteNode
+	if o.serverID != "" && o.serverID != s.p.LocalServerID() {
+		if remote = Nodes().get(o.serverID); remote == nil {
+			_ = os.RemoveAll(dir)
+			return errors.New("the server running this broadcast isn't connected")
+		}
+	}
 	// Texts of live layers (tickers): write them where FFmpeg reads them.
 	inStatic := map[string]bool{}
 	for _, sl := range c.Static {
@@ -1041,6 +1062,11 @@ func (s *BroadcastService) applyTo(ctx context.Context, o *runOverlay) error {
 		if err := atomicWrite(old, string(text)); err != nil {
 			return err
 		}
+		if remote != nil {
+			if err := remote.SetText(o.runID, old, string(text)); err != nil {
+				return fmt.Errorf("couldn't update the text on the server: %w", err)
+			}
+		}
 		live[key] = old
 	}
 	// Swap the PNGs.
@@ -1049,6 +1075,11 @@ func (s *BroadcastService) applyTo(ctx context.Context, o *runOverlay) error {
 			return err
 		}
 		c.Static[i].Path = o.static[i].Path
+		if remote != nil {
+			if err := s.pushLayer(remote, o.runID, o.static[i].Path); err != nil {
+				return err
+			}
+		}
 	}
 	if o.rev > 0 {
 		_ = os.RemoveAll(filepath.Join(o.dir, fmt.Sprintf("rev%d", o.rev)))
@@ -1057,6 +1088,18 @@ func (s *BroadcastService) applyTo(ctx context.Context, o *runOverlay) error {
 	o.labels = s.overlayLabels(o.templateID, live)
 	o.save()
 	s.p.Logger.Info("overlay applied on air", "broadcast_id", o.broadcastID, "run_id", o.runID, "rev", rev)
+	return nil
+}
+
+// pushLayer sends a rendered layer PNG to the agent running the broadcast.
+func (s *BroadcastService) pushLayer(n *RemoteNode, runID, path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := n.SetFile(runID, path, data); err != nil {
+		return fmt.Errorf("couldn't send the overlay to the server: %w", err)
+	}
 	return nil
 }
 
@@ -1176,6 +1219,8 @@ func (s *BroadcastService) SetLiveText(broadcastID, key, text, userID string) er
 		return err
 	}
 	// Texts inside a fixed layer are part of its PNG: render it again.
+	remote := o.serverID != "" && o.serverID != s.p.LocalServerID()
+	var rerendered []string
 	o.mu.Lock()
 	for _, sl := range o.static {
 		if slices.Contains(sl.Texts, key) {
@@ -1183,9 +1228,21 @@ func (s *BroadcastService) SetLiveText(broadcastID, key, text, userID string) er
 				o.mu.Unlock()
 				return err
 			}
+			rerendered = append(rerendered, sl.Path)
 		}
 	}
 	o.mu.Unlock()
+	if remote && len(rerendered) > 0 {
+		n := Nodes().get(o.serverID)
+		if n == nil {
+			return &ConflictError{Message: "The server running this broadcast isn't connected."}
+		}
+		for _, p := range rerendered {
+			if err := s.pushLayer(n, o.runID, p); err != nil {
+				return &ConflictError{Message: err.Error()}
+			}
+		}
+	}
 	if o.serverID != "" && o.serverID != s.p.LocalServerID() {
 		r, err := RunnerFor(o.serverID)
 		if err != nil {
@@ -1525,9 +1582,13 @@ func (s *BroadcastService) RunExited(r broadcast.ExitReport) {
 				Link: "/broadcasts/" + r.BroadcastID, DedupeKey: r.RunID, Data: map[string]any{"broadcast_id": r.BroadcastID, "run_id": r.RunID, "reason": stopReason}})
 		}
 		if restart {
-			if _, err := s.Start(r.BroadcastID, "manual", ""); err != nil {
-				s.p.Logger.Warn("restart failed", "broadcast_id", r.BroadcastID, "error", err)
-			}
+			// Not inline: for an agent this hook runs on its event queue,
+			// and starting waits for the agent (files to fetch, FFmpeg).
+			go func() {
+				if _, err := s.Start(r.BroadcastID, "manual", ""); err != nil {
+					s.p.Logger.Warn("restart failed", "broadcast_id", r.BroadcastID, "error", err)
+				}
+			}()
 		}
 	case r.SourceEOF:
 		s.finishRun(r.RunID, r.BroadcastID, broadcast.Stopped, "source_eof", "", r.WentLive, r.Uptime, run.Attempt)
@@ -1550,6 +1611,41 @@ func (s *BroadcastService) RunExited(r broadcast.ExitReport) {
 // finishRun closes a run and decides the broadcast's next state, scheduling a
 // recovery restart when the policy allows it.
 type runSnapshot struct{ runID, path string }
+
+type remoteSource struct{ serverID, runID string }
+
+// RemoteSourceRun returns the agent and run that hold a source's connection
+// right now, if a broadcast of it runs on an agent that serves previews.
+func (s *BroadcastService) RemoteSourceRun(sourceID string) (*RemoteNode, string, bool) {
+	s.mu.Lock()
+	rs, ok := s.remoteSources[sourceID]
+	s.mu.Unlock()
+	if !ok {
+		// Not started by this process (the panel restarted while the agent
+		// kept streaming): look for a run of a broadcast with this source.
+		var row struct{ ID, ServerID string }
+		_ = facades.Orm().Query().Raw(`SELECT r.id AS id, r.server_id AS server_id FROM broadcast_runs r
+			JOIN broadcast_sources bs ON bs.broadcast_id = r.broadcast_id AND bs.role = 'primary'
+			WHERE bs.source_id = ? AND r.status IN ('starting','live','reconnecting') AND r.server_id IS NOT NULL AND r.server_id <> ?
+			ORDER BY r.started_at DESC LIMIT 1`, sourceID, s.p.LocalServerID()).Scan(&row)
+		if row.ID == "" {
+			return nil, "", false
+		}
+		rs = remoteSource{serverID: row.ServerID, runID: row.ID}
+	}
+	n := Nodes().get(rs.serverID)
+	if n == nil || !n.Has(node.FeaturePreview) || !n.IsTracked(rs.runID) {
+		if n != nil && !n.IsTracked(rs.runID) {
+			s.mu.Lock()
+			if s.remoteSources[sourceID] == rs {
+				delete(s.remoteSources, sourceID)
+			}
+			s.mu.Unlock()
+		}
+		return nil, "", false
+	}
+	return n, rs.runID, true
+}
 
 func (s *BroadcastService) snapshotPath(runID string) string {
 	dir := filepath.Join(s.p.MediaRoot, "..", "snapshots")

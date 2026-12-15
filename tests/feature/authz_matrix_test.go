@@ -82,6 +82,8 @@ func (s *AuthzMatrixSuite) call(method, path string, cookies []*nethttp.Cookie, 
 		res, err = req.Post(path, body)
 	case "PUT":
 		res, err = req.Put(path, body)
+	case "PATCH":
+		res, err = req.Patch(path, body)
 	case "DELETE":
 		res, err = req.Delete(path, body)
 	default:

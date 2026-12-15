@@ -222,3 +222,56 @@ func TestRelaySurvivesABurstAtStart(t *testing.T) {
 	// The relay reads RelayBufferBytes until it closes: restore it after.
 	require.Eventually(t, func() bool { return e.RelayCount() == 0 }, 15*time.Second, 100*time.Millisecond)
 }
+
+// TestPreviewTapsTheRunsSourceConnection: a Studio preview of a running
+// broadcast reads the relay the run already uses (no second connection to
+// the source), writes HLS, and is let go when the run stops, so the
+// connection closes with the run.
+func TestPreviewTapsTheRunsSourceConnection(t *testing.T) {
+	src, total, open := liveSource(t)
+	old := RelayLinger
+	RelayLinger = 500 * time.Millisecond
+	t.Cleanup(func() { RelayLinger = old })
+
+	rec := newRecorder()
+	e, err := NewEngine(Config{StopGrace: 3 * time.Second}, rec)
+	require.NoError(t, err)
+	_, err = e.Start(liveSpec("run-a", src.URL+"/live/user/pass/1.ts"))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return rec.isLive("run-a") }, 20*time.Second, 100*time.Millisecond)
+
+	_, _, err = e.PreviewInput("no-such-run")
+	assert.ErrorIs(t, err, ErrNoRelay)
+
+	in, detach, err := e.PreviewInput("run-a")
+	require.NoError(t, err)
+	_, _, err = e.PreviewInput("run-a")
+	assert.Error(t, err, "one preview per run")
+
+	dir := t.TempDir()
+	args, err := ffmpeg.BuildTapPreviewArgs(dir)
+	require.NoError(t, err)
+	cmd := exec.Command("ffmpeg", args...)
+	cmd.Stdin = in
+	require.NoError(t, cmd.Start())
+	in.Close()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	require.Eventually(t, func() bool {
+		b, err := os.ReadFile(filepath.Join(dir, "index.m3u8"))
+		return err == nil && strings.Contains(string(b), ".ts")
+	}, 20*time.Second, 200*time.Millisecond, "the preview writes HLS")
+	assert.EqualValues(t, 1, total.Load(), "the preview opened no connection of its own")
+
+	require.NoError(t, e.Stop("run-a"))
+	<-rec.exits
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the preview keeps running after the run stopped")
+	}
+	detach() // harmless after the run let it go
+	require.Eventually(t, func() bool { return e.RelayCount() == 0 && open.Load() == 0 }, 10*time.Second, 100*time.Millisecond,
+		"the source connection closes with the run, preview or not")
+}

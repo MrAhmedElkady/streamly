@@ -209,6 +209,7 @@ type Agent struct {
 	proxy   *security.EgressProxy
 	runs    map[string]map[string]string // runID → control-plane path → local path
 	outbox  [][]byte                     // exit reports waiting for a connection
+	prev    previews
 }
 
 func Run(ctx context.Context, configPath, ffmpegPath, ffprobePath string, logger *slog.Logger) error {
@@ -221,7 +222,7 @@ func Run(ctx context.Context, configPath, ffmpegPath, ffprobePath string, logger
 		return errors.New("config is invalid; enroll again")
 	}
 	a := &Agent{cfg: cfg, dataDir: filepath.Join(filepath.Dir(configPath), "data"), ffmpegPath: ffmpegPath, ffprobePath: ffprobePath,
-		logger: logger, runs: map[string]map[string]string{}}
+		logger: logger, runs: map[string]map[string]string{}, prev: previews{live: map[string]*tapPreview{}}}
 	a.collector = monitoring.NewCollector(a.dataDir)
 	_ = os.MkdirAll(filepath.Join(a.dataDir, "cache"), 0o750)
 	a.engine, err = broadcast.NewEngine(broadcast.Config{NodeID: cfg.ServerID, FFmpegPath: ffmpegPath, LogDir: filepath.Join(a.dataDir, "logs")}, a)
@@ -241,6 +242,7 @@ func Run(ctx context.Context, configPath, ffmpegPath, ffprobePath string, logger
 	}
 
 	go a.heartbeatLoop(ctx)
+	go a.reapPreviews()
 	backoff := time.Second
 	for ctx.Err() == nil {
 		start := time.Now()
@@ -303,7 +305,7 @@ func (a *Agent) session(ctx context.Context) error {
 	for _, s := range a.engine.Active() {
 		active = append(active, s.RunID)
 	}
-	if err := a.write(ctx, conn, "", node.TypeHello, node.Hello{Version: node.ProtocolVersion, Host: hostInfo(a.ffmpegPath, a.ffprobePath), ActiveRuns: active}); err != nil {
+	if err := a.write(ctx, conn, "", node.TypeHello, node.Hello{Version: node.ProtocolVersion, Host: hostInfo(a.ffmpegPath, a.ffprobePath), ActiveRuns: active, Features: node.Features}); err != nil {
 		return err
 	}
 
@@ -317,6 +319,30 @@ func (a *Agent) session(ctx context.Context) error {
 		_ = conn.Write(ctx, websocket.MessageText, b)
 	}
 	a.logger.Info("connected to control plane", "server_id", a.cfg.ServerID)
+
+	// A connection the panel stopped answering is dropped and dialled
+	// again; streams keep running meanwhile.
+	pctx, pcancel := context.WithCancel(ctx)
+	defer pcancel()
+	go func() {
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C:
+				c, cancel := context.WithTimeout(pctx, 45*time.Second)
+				err := conn.Ping(c)
+				cancel()
+				if err != nil && pctx.Err() == nil {
+					a.logger.Warn("control plane stopped answering; reconnecting", "error", err)
+					_ = conn.CloseNow()
+					return
+				}
+			case <-pctx.Done():
+				return
+			}
+		}
+	}()
 
 	for {
 		_, data, err := conn.Read(ctx)
@@ -410,7 +436,16 @@ func (a *Agent) handle(ctx context.Context, conn *websocket.Conn, env node.Envel
 	case node.TypeOverlayText:
 		var ot node.OverlayText
 		_ = json.Unmarshal(env.Payload, &ot)
-		a.reply(ctx, conn, env.ID, a.setText(ot), nil)
+		a.reply(ctx, conn, env.ID, a.setFile(ot.RunID, ot.Path, []byte(ot.Text)), nil)
+	case node.TypeOverlayFile:
+		var of node.OverlayFile
+		_ = json.Unmarshal(env.Payload, &of)
+		a.reply(ctx, conn, env.ID, a.setFile(of.RunID, of.Path, of.Data), nil)
+	case node.TypePreview:
+		var pf node.PreviewFile
+		_ = json.Unmarshal(env.Payload, &pf)
+		data, err := a.previewFile(pf)
+		a.reply(ctx, conn, env.ID, err, data)
 	}
 }
 
@@ -508,15 +543,20 @@ func (a *Agent) materialize(ctx context.Context, runDir string, f node.File) (st
 	return p, os.Rename(tmp, p)
 }
 
-func (a *Agent) setText(ot node.OverlayText) error {
+// setFile replaces an overlay text or image of a running run. The rename is
+// atomic: FFmpeg, which re-reads the file, never sees half of it.
+func (a *Agent) setFile(runID, path string, data []byte) error {
 	a.mu.Lock()
-	local, ok := a.runs[ot.RunID][ot.Path]
+	local, ok := a.runs[runID][path]
 	a.mu.Unlock()
 	if !ok {
-		return errors.New("unknown overlay text")
+		return errors.New("unknown overlay file")
 	}
 	tmp := local + ".tmp"
-	if err := os.WriteFile(tmp, []byte(ot.Text), 0o640); err != nil {
+	if strings.HasSuffix(local, ".png") {
+		tmp = strings.TrimSuffix(local, ".png") + ".tmp.png"
+	}
+	if err := os.WriteFile(tmp, data, 0o640); err != nil {
 		return err
 	}
 	return os.Rename(tmp, local)
@@ -569,6 +609,7 @@ func (a *Agent) RunExited(r broadcast.ExitReport) {
 	a.mu.Lock()
 	delete(a.runs, r.RunID)
 	a.mu.Unlock()
+	a.stopPreview(r.RunID)
 	go func() {
 		time.Sleep(time.Minute)
 		_ = os.RemoveAll(filepath.Join(a.dataDir, "runs", filepath.Base(r.RunID)))

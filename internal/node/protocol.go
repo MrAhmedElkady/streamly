@@ -28,6 +28,8 @@ const (
 	TypeRunStop     = "run.stop"
 	TypeOverlayText = "overlay.text"
 	TypeAgentUpdate = "agent.update" // install another release and restart
+	TypeOverlayFile = "overlay.file" // replace an overlay image of a running run
+	TypePreview     = "preview.file" // a file of a run's source preview (HLS)
 
 	// agent → control
 	TypeHeartbeat  = "heartbeat"
@@ -94,7 +96,22 @@ type Hello struct {
 	Version    int      `json:"version"`
 	Host       HostInfo `json:"host"`
 	ActiveRuns []string `json:"active_runs"`
+	// Features this agent understands; older agents send none.
+	Features []string `json:"features,omitempty"`
 }
+
+// Agent features.
+const (
+	// FeatureOverlayFile: overlay images are replaced on air (overlay.file),
+	// so saved overlays apply without a restart.
+	FeatureOverlayFile = "overlay.file"
+	// FeaturePreview: the agent serves a preview of a running run's source
+	// from the connection it already holds (preview.file).
+	FeaturePreview = "preview"
+)
+
+// Features is what this build of the agent supports.
+var Features = []string{FeatureOverlayFile, FeaturePreview}
 
 type Welcome struct {
 	EgressAllow []string      `json:"egress_allow"`
@@ -146,6 +163,27 @@ type OverlayText struct {
 	RunID string `json:"run_id"`
 	Path  string `json:"path"` // control-plane path of the text file
 	Text  string `json:"text"`
+}
+
+// OverlayFile replaces an overlay file (a rendered layer PNG) atomically.
+type OverlayFile struct {
+	RunID string `json:"run_id"`
+	Path  string `json:"path"` // control-plane path of the file
+	Data  []byte `json:"data"`
+}
+
+// PreviewFile asks for a file of a run's source preview: index.m3u8 (which
+// starts the preview when it isn't running) or a segment.
+type PreviewFile struct {
+	RunID string `json:"run_id"`
+	Name  string `json:"name"`
+}
+
+// PreviewData answers PreviewFile. Pending: the preview runs but has no
+// segment yet (ask again).
+type PreviewData struct {
+	Data    []byte `json:"data,omitempty"`
+	Pending bool   `json:"pending,omitempty"`
 }
 
 type Heartbeat struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -221,7 +222,7 @@ func (rl *relay) pump(src *os.File) {
 			}
 			rl.mu.Unlock()
 			for _, s := range subs {
-				if warn, skipped := s.offer(chunk); warn {
+				if warn, skipped := s.offer(chunk); warn && s.run != nil {
 					s.run.onStderr("[source] ", fmt.Sprintf("[warning] the encoder is behind the source (is the server overloaded?); skipped %.1f MB to stay live", float64(skipped)/(1<<20)))
 				}
 			}
@@ -302,7 +303,9 @@ func (rl *relay) wait() {
 	rl.mu.Unlock()
 	rl.forget()
 	for _, s := range subs {
-		s.run.setSourceError(msg)
+		if s.run != nil {
+			s.run.setSourceError(msg)
+		}
 		s.close()
 	}
 }
@@ -359,7 +362,9 @@ func (rl *relay) onStderr(raw string) {
 	}
 	runs := map[*run]bool{}
 	for _, s := range rl.subs {
-		runs[s.run] = true
+		if s.run != nil {
+			runs[s.run] = true
+		}
 	}
 	rl.mu.Unlock()
 	for r := range runs {
@@ -417,4 +422,53 @@ func (e *Engine) stopRelays() {
 		rl.mu.Unlock()
 		_ = rl.handle.Stop(context.Background(), time.Second)
 	}
+}
+
+// ErrNoRelay: the run doesn't read its source through a relay (a file, or
+// sharing is off), so there is no connection to preview from.
+var ErrNoRelay = errors.New("this broadcast doesn't share its source connection")
+
+// PreviewInput taps the source connection a running run already holds: it
+// returns the read end of a pipe carrying the relay's MPEG-TS (as the
+// encoders get it) and a function that detaches it. Nothing new connects
+// to the source. The tap belongs to the run (id runID/preview), so it is
+// detached with the run's encoders.
+func (e *Engine) PreviewInput(runID string) (*os.File, func(), error) {
+	prefix := runID + "/"
+	var rl *relay
+	e.mu.Lock()
+	for _, r := range e.relays {
+		r.mu.Lock()
+		for id := range r.subs {
+			if strings.HasPrefix(id, prefix) {
+				rl = r
+				break
+			}
+		}
+		r.mu.Unlock()
+		if rl != nil {
+			break
+		}
+	}
+	e.mu.Unlock()
+	if rl == nil {
+		return nil, nil, ErrNoRelay
+	}
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	id := prefix + "preview"
+	sub := newRelaySub(id, nil, pw)
+	rl.mu.Lock()
+	if rl.closed || rl.subs[id] != nil {
+		rl.mu.Unlock()
+		pr.Close()
+		pw.Close()
+		return nil, nil, errors.New("the source connection is closing or already previewed")
+	}
+	rl.subs[id] = sub
+	rl.mu.Unlock()
+	go sub.write(rl)
+	return pr, func() { rl.remove(id) }, nil
 }

@@ -10,6 +10,7 @@ import { BroadcastControls } from '@/features/broadcasts/BroadcastActions'
 import { broadcastsKey, isActive, useBroadcast, useBroadcastAction, useBroadcasts } from '@/features/broadcasts/api'
 import { LiveTextPanel } from '@/features/broadcasts/LiveTextPanel'
 import { useEncodingProfiles } from '@/features/destinations/api'
+import { useServers } from '@/features/servers/api'
 import { useSources } from '@/features/sources/api'
 import { useNow } from '@/hooks/use-realtime'
 import { api } from '@/lib/api'
@@ -37,6 +38,8 @@ function useAdjust(id: string) {
 /** Studio → On air: run a broadcast and change what it airs without leaving the editor. */
 export function OnAirPanel({ templateId }: { templateId: string }) {
   const { data: list, isPending } = useBroadcasts()
+  const servers = useServers().data
+  const serverOf = (b: Broadcast) => !servers || servers.length < 2 ? '' : ` · on ${(servers.find((x) => x.id === b.server_id) ?? servers.find((x) => x.kind === 'local'))?.name ?? ''}`
   const storageKey = `studio.onair.${templateId}`
   const [picked, setPicked] = useState<string>(() => localStorage.getItem(storageKey) ?? '')
 
@@ -66,7 +69,7 @@ export function OnAirPanel({ templateId }: { templateId: string }) {
       <Section title="Broadcast">
         <select aria-label="Broadcast" className={selectClass} value={selectedId} onChange={(e) => choose(e.target.value)}>
           {list.map((b) => (
-            <option key={b.id} value={b.id}>{b.name}{isActive(b.status) ? ' (on air)' : ''}{b.overlay_template_id === templateId ? ' · uses this overlay' : ''}</option>
+            <option key={b.id} value={b.id}>{b.name}{isActive(b.status) ? ' (on air)' : ''}{b.overlay_template_id === templateId ? ' · uses this overlay' : ''}{serverOf(b)}</option>
           ))}
         </select>
       </Section>

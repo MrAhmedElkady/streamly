@@ -17,5 +17,6 @@ func Migrations() []schema.Migration {
 		&migrations.M20261211000003CreateTelegramLinks{},
 		&migrations.M20261211000004CreateTeams{},
 		&migrations.M20261212000001ServerAgentVersion{},
+		&migrations.M20261215000001ServerDescription{},
 	}
 }

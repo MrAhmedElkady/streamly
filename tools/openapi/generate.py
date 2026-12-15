@@ -83,6 +83,7 @@ SUMMARIES = {
     "GET /servers/{id}/metrics": "Metric history of a server",
     "POST /servers/enrollment-tokens": "Create a one-time agent enrollment token (30 minutes), with the installer URL and this panel's release for the one-line install: curl -fsSL {install_script_url} | sudo bash -s -- --agent --server URL --token TOKEN --version VERSION",
     "DELETE /servers/{id}": "Remove a remote server",
+    "PATCH /servers/{id}": "Rename a server and set its description (what it carries)",
     "POST /servers/{id}/update": "Update a remote server's agent to this panel's release; it downloads it, checks the checksum and restarts (stop its broadcasts first)",
     "GET /events/recent": "Recent broadcast events across all broadcasts",
     "GET /schedules": "List schedules",
@@ -172,6 +173,7 @@ BODIES = {
     "POST /accounts": "AccountInput", "PUT /accounts/{id}": "AccountInput",
     "POST /plans": "PlanInput", "PUT /plans/{id}": "PlanInput",
     "POST /api-tokens": "TokenInput",
+    "PATCH /servers/{id}": "ServerEdit",
     "PUT /telegram/bot": "BotToken",
     "POST /team": "AccountInput", "PUT /team/{id}": "AccountInput",
     "PUT /system/server/address": "AddressInput", "PUT /system/server/mail": "MailInput",
@@ -209,6 +211,8 @@ COMPONENTS = {
             "upload_id": {"type": "string", "description": "check: the finished chunked upload of the .stbk file"},
             "passphrase": {"type": "string", "writeOnly": True},
             "confirm": {"type": "string", "description": "restore: must be RESTORE"}}},
+        "ServerEdit": {"type": "object", "required": ["name"], "properties": {
+            "name": {"type": "string", "maxLength": 80}, "description": {"type": "string", "maxLength": 1000}}},
         "MigrationInput": {"type": "object", "required": ["address", "key"], "properties": {
             "address": {"type": "string", "description": "The old server: IP:PORT (http) or https://panel.example.com"},
             "key": {"type": "string", "writeOnly": True, "description": "smig_… from the old server (Settings → Backup). It is never sent over the network: requests are signed with it and answers encrypted with it"},
@@ -317,7 +321,7 @@ COMPONENTS = {
     },
 }
 
-ROUTE_RE = re.compile(r'r(?:\.Middleware\((?P<mw>(?:[^()]|\([^()]*\))*)\))?\.(?P<verb>Get|Post|Put|Delete)\("(?P<path>[^"]+)"')
+ROUTE_RE = re.compile(r'r(?:\.Middleware\((?P<mw>(?:[^()]|\([^()]*\))*)\))?\.(?P<verb>Get|Post|Put|Patch|Delete)\("(?P<path>[^"]+)"')
 PERM_RE = re.compile(r'can\("([^"]+)"\)')
 
 
