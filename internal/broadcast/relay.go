@@ -54,6 +54,7 @@ type relay struct {
 	lastErr string
 	linger  *time.Timer
 	closed  bool
+	pumped  bool // data has flowed: a new encoder joins mid-stream
 }
 
 type relaySub struct {
@@ -69,6 +70,11 @@ type relaySub struct {
 	dropped  int64     // bytes skipped since the last warning
 	warnedAt time.Time // last "behind" warning
 	done     chan struct{}
+	// waitKey: joined a relay mid-stream, so start at the program tables
+	// and the next video keyframe (else the decoder logs "non-existing
+	// PPS" / "no frame!" until one comes, and may give up on audio).
+	waitKey   bool
+	waitSince time.Time
 }
 
 func newRelaySub(id string, r *run, w *os.File) *relaySub {
@@ -80,11 +86,22 @@ func newRelaySub(id string, r *run, w *os.File) *relaySub {
 // offer queues a chunk without ever blocking the source. Past the budget
 // the oldest chunks go (the encoder skips ahead); it reports whether a
 // warning about that is due.
-func (s *relaySub) offer(chunk []byte) (warn bool, skipped int64) {
+func (s *relaySub) offer(chunk []byte, key int, header []byte, hasVideo bool) (warn bool, skipped int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return false, 0
+	}
+	if s.waitKey {
+		switch {
+		case key >= 0 && header != nil:
+			chunk = append(append(make([]byte, 0, len(header)+len(chunk)-key), header...), chunk[key:]...)
+			s.waitKey = false
+		case header != nil && !hasVideo, time.Since(s.waitSince) > keyWait:
+			s.waitKey = false
+		default:
+			return false, 0 // still waiting for a keyframe
+		}
 	}
 	s.queue = append(s.queue, chunk)
 	s.queued += int64(len(chunk))
@@ -158,6 +175,7 @@ func (e *Engine) subscribe(in ffmpeg.InputSpec, env []string, r *run, subID stri
 	}
 	sub := newRelaySub(subID, r, pw)
 	rl.mu.Lock()
+	sub.waitKey, sub.waitSince = rl.pumped, time.Now()
 	if rl.closed { // ended between the lookup and now
 		rl.mu.Unlock()
 		pr.Close()
@@ -206,6 +224,7 @@ func (e *Engine) startRelay(key string, in ffmpeg.InputSpec, env []string) (*rel
 func (rl *relay) pump(src *os.File) {
 	defer src.Close()
 	var carry []byte
+	ts := newTSTracker()
 	for {
 		buf := make([]byte, tsChunk)
 		n := copy(buf, carry)
@@ -215,14 +234,17 @@ func (rl *relay) pump(src *os.File) {
 		carry = append(carry[:0], buf[whole:n]...)
 		if whole > 0 {
 			chunk := buf[:whole]
+			key := ts.scan(chunk)
+			header, hasVideo := ts.header(), ts.hasVideo()
 			rl.mu.Lock()
+			rl.pumped = true
 			subs := make([]*relaySub, 0, len(rl.subs))
 			for _, s := range rl.subs {
 				subs = append(subs, s)
 			}
 			rl.mu.Unlock()
 			for _, s := range subs {
-				if warn, skipped := s.offer(chunk); warn && s.run != nil {
+				if warn, skipped := s.offer(chunk, key, header, hasVideo); warn && s.run != nil {
 					s.run.onStderr("[source] ", fmt.Sprintf("[warning] the encoder is behind the source (is the server overloaded?); skipped %.1f MB to stay live", float64(skipped)/(1<<20)))
 				}
 			}
@@ -461,6 +483,7 @@ func (e *Engine) PreviewInput(runID string) (*os.File, func(), error) {
 	id := prefix + "preview"
 	sub := newRelaySub(id, nil, pw)
 	rl.mu.Lock()
+	sub.waitKey, sub.waitSince = rl.pumped, time.Now()
 	if rl.closed || rl.subs[id] != nil {
 		rl.mu.Unlock()
 		pr.Close()

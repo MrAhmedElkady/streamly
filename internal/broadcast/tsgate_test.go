@@ -93,3 +93,33 @@ func TestPusherWaitsForTheNextKeyframe(t *testing.T) {
 	p.offer(chunk('e'), -1, header, true)
 	assert.Equal(t, chunk('e'), <-p.ch)
 }
+
+// TestRelayJoinWaitsForTheNextKeyframe: an encoder that joins a source
+// relay mid-stream (a restart reusing the lingering connection, a second
+// broadcast of the channel, a Studio preview) starts at the tables and the
+// next keyframe, as a reconnecting destination does.
+func TestRelayJoinWaitsForTheNextKeyframe(t *testing.T) {
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	defer r.Close()
+	defer w.Close()
+	s := newRelaySub("run/0", nil, w)
+	s.waitKey, s.waitSince = true, time.Now()
+	header := bytes.Repeat([]byte{'h'}, 2*tsPacket)
+	chunk := func(b byte) []byte { return bytes.Repeat([]byte{b}, 3*tsPacket) }
+	next := func() []byte { c, ok := s.next(); require.True(t, ok); return c }
+
+	s.offer(chunk('a'), -1, header, true)
+	assert.Empty(t, s.queue, "no keyframe yet: nothing goes out")
+	s.offer(chunk('b'), tsPacket, header, true)
+	assert.Equal(t, append(append([]byte{}, header...), chunk('b')[tsPacket:]...), next(), "tables, then from the keyframe")
+	s.offer(chunk('c'), -1, header, true)
+	assert.Equal(t, chunk('c'), next(), "after that the stream flows as is")
+
+	// The first encoder of a new relay gets the stream from its start.
+	first := newRelaySub("run/1", nil, w)
+	first.offer(chunk('d'), -1, nil, false)
+	c, ok := first.next()
+	require.True(t, ok)
+	assert.Equal(t, chunk('d'), c)
+}
